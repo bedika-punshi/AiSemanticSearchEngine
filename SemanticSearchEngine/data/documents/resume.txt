@@ -1,0 +1,4 @@
+Hi, I am Bedika.
+I am an AIML student.
+I love C++ and Artificial Intelligence.
+This is my first document.

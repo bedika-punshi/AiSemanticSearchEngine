@@ -1,0 +1,56 @@
+import axios from 'axios';
+
+const api = axios.create({
+  baseURL: '/api',
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+export const searchEngineService = {
+  // GET /
+  getOverview: async () => {
+    const response = await api.get('/');
+    return response.data;
+  },
+
+  // GET /health
+  getHealth: async () => {
+    const response = await api.get('/health');
+    return response.data;
+  },
+
+  // GET /search?q=<query>
+  search: async (query) => {
+    const response = await api.get('/search', {
+      params: { q: query },
+    });
+    return response.data;
+  },
+
+  // GET /documents
+  getDocuments: async () => {
+    const response = await api.get('/documents');
+    return response.data;
+  },
+
+  // GET /documents/<id>
+  getDocumentById: async (id) => {
+    const response = await api.get(`/documents/${id}`);
+    return response.data;
+  },
+
+  // GET /history
+  getHistory: async () => {
+    const response = await api.get('/history');
+    return response.data;
+  },
+
+  // GET /stats
+  getStats: async () => {
+    const response = await api.get('/stats');
+    return response.data;
+  },
+};
+
+export default api;

@@ -1,0 +1,3 @@
+Project: Semantic Search Engine
+Author: Bedika
+Goal: To build a fast local semantic search engine using C++17.
