@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 class ParserRegistry;
@@ -46,11 +47,15 @@ public:
     long long changesSignalled() const { return signalled_.load(); }
 
 private:
-    void pollLoop();
+    using Snapshot = std::map<std::string, std::pair<long long, long long>>;
+    // Both loops start from state captured in start(), before it returns, so a change made
+    // right after start() is never missed.
+    void pollLoop(Snapshot previous);
     void inotifyLoop();
-    bool waitStop(int ms); // true if stop was requested
+    void addWatchTree(const std::string& dir); // inotify only
+    bool waitStop(int ms);                     // true if stop was requested
     void setActive(const std::string& mode);
-    std::map<std::string, std::pair<long long, long long>> snapshot() const;
+    Snapshot snapshot() const;
 
     std::string root_;
     const ParserRegistry& registry_;
@@ -64,6 +69,8 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable cv_;
     bool stop_ = false;
-    int wakeFd_[2] = {-1, -1}; // self-pipe to interrupt poll() on the inotify fd
+    int wakeFd_[2] = {-1, -1};                         // self-pipe to interrupt poll() on the inotify fd
+    [[maybe_unused]] int inotifyFd_ = -1;              // Linux only
+    std::unordered_map<int, std::string> watchedDirs_; // wd -> path; owned by the loop thread after start()
     std::atomic<long long> signalled_{0};
 };

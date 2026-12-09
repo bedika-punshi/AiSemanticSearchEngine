@@ -68,6 +68,11 @@ void appendLower(char32_t c, std::vector<char32_t>& out)
     int32_t srcLen = 0;
     UBool err = false;
     U16_APPEND(src, srcLen, 2, static_cast<UChar32>(c), err);
+    if (err)
+    {
+        out.push_back(c); // not a valid code point
+        return;
+    }
     UChar dst[8];
     UErrorCode status = U_ZERO_ERROR;
     // Lower-casing one isolated code point: no surrounding context, so no final-sigma rule.

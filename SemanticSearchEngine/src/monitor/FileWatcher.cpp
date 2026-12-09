@@ -71,16 +71,32 @@ void FileWatcher::start()
         stop_ = false;
     }
     const bool useInotify = mode_ == Mode::Inotify || (mode_ == Mode::Auto && inotifyAvailable());
+#ifdef __linux__
     if (useInotify)
     {
-        if (::pipe(wakeFd_) != 0) throw std::runtime_error("pipe() failed");
+        inotifyFd_ = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (inotifyFd_ < 0) LOG_ERROR("watcher", "inotify_init1 failed; falling back to polling");
+    }
+    if (inotifyFd_ >= 0)
+    {
+        if (::pipe(wakeFd_) != 0)
+        {
+            ::close(inotifyFd_);
+            inotifyFd_ = -1;
+            throw std::runtime_error("pipe() failed");
+        }
+        watchedDirs_.clear();
+        addWatchTree(root_); // watches exist before start() returns
         setActive("inotify");
         thread_ = std::thread([this] { inotifyLoop(); });
     }
     else
+#else
+    (void)useInotify;
+#endif
     {
         setActive("poll");
-        thread_ = std::thread([this] { pollLoop(); });
+        thread_ = std::thread([this, initial = snapshot()]() mutable { pollLoop(std::move(initial)); });
     }
     LOG_INFO("watcher", "watching " << root_ << " (" << activeMode() << ", " << intervalMs_ << " ms)");
 }
@@ -112,9 +128,9 @@ bool FileWatcher::waitStop(int ms)
     return cv_.wait_for(lock, std::chrono::milliseconds(ms), [this] { return stop_; });
 }
 
-std::map<std::string, std::pair<long long, long long>> FileWatcher::snapshot() const
+FileWatcher::Snapshot FileWatcher::snapshot() const
 {
-    std::map<std::string, std::pair<long long, long long>> out;
+    Snapshot out;
     try
     {
         for (const auto& f : scanDirectory(root_, registry_, excludeDirs_).files) out[f.path] = {f.size, f.mtimeNs};
@@ -126,9 +142,8 @@ std::map<std::string, std::pair<long long, long long>> FileWatcher::snapshot() c
     return out;
 }
 
-void FileWatcher::pollLoop()
+void FileWatcher::pollLoop(Snapshot previous)
 {
-    auto previous = snapshot();
     while (!waitStop(intervalMs_))
     {
         auto current = snapshot();
@@ -142,45 +157,40 @@ void FileWatcher::pollLoop()
 }
 
 #ifdef __linux__
+namespace
+{
+constexpr uint32_t kInotifyMask = IN_CREATE | IN_DELETE | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_ATTRIB |
+                                  IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR;
+}
+
+void FileWatcher::addWatchTree(const std::string& dir)
+{
+    std::error_code ec;
+    auto add = [&](const std::string& d)
+    {
+        const int wd = ::inotify_add_watch(inotifyFd_, d.c_str(), kInotifyMask);
+        if (wd >= 0)
+            watchedDirs_[wd] = d;
+        else
+            LOG_WARN("watcher", "cannot watch " << d << " (raise fs.inotify.max_user_watches?)");
+    };
+    add(dir);
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec))
+    {
+        const std::string name = it->path().filename().string();
+        if (!name.empty() && name[0] == '.')
+        {
+            if (it->is_directory(ec)) it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_directory(ec)) add(it->path().string());
+    }
+}
+
 void FileWatcher::inotifyLoop()
 {
-    const int fd = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    if (fd < 0)
-    {
-        LOG_ERROR("watcher", "inotify_init1 failed; falling back to polling");
-        setActive("poll");
-        pollLoop();
-        return;
-    }
-    constexpr uint32_t kMask = IN_CREATE | IN_DELETE | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_ATTRIB |
-                               IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR;
-    std::unordered_map<int, std::string> dirs;
-    auto addTree = [&](const std::string& dir)
-    {
-        std::error_code ec;
-        auto add = [&](const std::string& d)
-        {
-            const int wd = ::inotify_add_watch(fd, d.c_str(), kMask);
-            if (wd >= 0)
-                dirs[wd] = d;
-            else
-                LOG_WARN("watcher", "cannot watch " << d << " (raise fs.inotify.max_user_watches?)");
-        };
-        add(dir);
-        for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
-             !ec && it != end; it.increment(ec))
-        {
-            const std::string name = it->path().filename().string();
-            if (!name.empty() && name[0] == '.')
-            {
-                if (it->is_directory(ec)) it.disable_recursion_pending();
-                continue;
-            }
-            if (it->is_directory(ec)) add(it->path().string());
-        }
-    };
-    addTree(root_);
-
+    const int fd = inotifyFd_;
     alignas(struct inotify_event) char buf[16 * 1024];
     bool pending = false;
     auto lastEvent = std::chrono::steady_clock::now();
@@ -207,14 +217,16 @@ void FileWatcher::inotifyLoop()
                     // IN_Q_OVERFLOW (events lost) has no name and falls through to "pending".
                     if (ev->mask & IN_IGNORED)
                     {
-                        dirs.erase(ev->wd);
+                        watchedDirs_.erase(ev->wd);
                         continue;
                     }
                     if (!name.empty() && name[0] == '.') continue; // editor temp files, hidden dirs
                     if ((ev->mask & IN_ISDIR) && (ev->mask & (IN_CREATE | IN_MOVED_TO)))
                     {
-                        auto it = dirs.find(ev->wd);
-                        if (it != dirs.end()) addTree(it->second + "/" + name);
+                        auto it = watchedDirs_.find(ev->wd);
+                        // A directory created after start(): files may already be in it; the
+                        // pending rescan picks them up, and later events come from the new watch.
+                        if (it != watchedDirs_.end()) addWatchTree(it->second + "/" + name);
                     }
                     pending = true;
                     lastEvent = std::chrono::steady_clock::now();
@@ -230,7 +242,9 @@ void FileWatcher::inotifyLoop()
         }
     }
     ::close(fd);
+    inotifyFd_ = -1;
 }
 #else
-void FileWatcher::inotifyLoop() { pollLoop(); } // unreachable: start() never picks inotify here
+void FileWatcher::inotifyLoop() {} // unreachable: start() never picks inotify here
+void FileWatcher::addWatchTree(const std::string&) {}
 #endif
