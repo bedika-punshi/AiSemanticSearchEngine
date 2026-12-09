@@ -348,3 +348,25 @@ TEST_F(IndexManagerTest, FailedFilesAreRetriedOnlyWhenChanged)
     writeFile(root / "bad.pdf", "%"); // re-created with other content
     EXPECT_EQ(manager->rescan(false, "test").stats.failed, 1);
 }
+
+TEST_F(IndexManagerTest, DuplicatesAreNotRecheckedUntilChanged)
+{
+    writeFile(root / "a.txt", text("same"));
+    writeFile(root / "b.txt", text("same"));
+    IndexRunReport r = manager->rescan(false, "test");
+    EXPECT_EQ(r.stats.inserted, 1);
+    EXPECT_EQ(r.stats.duplicates, 1);
+    r = manager->rescan(false, "test");
+    EXPECT_EQ(r.stats.queued, 0);
+    EXPECT_EQ(r.knownFailures, 1);
+    // Once the original is deleted, the next (incremental) scan indexes the former
+    // duplicate in the same run that removes the original.
+    const std::string dupName = db().documentIdForPath((root / "a.txt").string()) ? "b.txt" : "a.txt";
+    const std::string keptName = dupName == "b.txt" ? "a.txt" : "b.txt";
+    fs::remove(root / keptName);
+    r = manager->rescan(false, "test");
+    EXPECT_EQ(r.stats.deleted, 1);
+    EXPECT_EQ(r.stats.inserted, 1);
+    EXPECT_EQ(r.stats.duplicates, 0);
+    EXPECT_TRUE(db().documentIdForPath((root / dupName).string()));
+}

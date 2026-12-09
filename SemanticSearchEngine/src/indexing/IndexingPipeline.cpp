@@ -168,6 +168,7 @@ void IndexingPipeline::writerLoop(ResultQueue& results, TaskQueue& tasks, Pipeli
                     case OpResult::Outcome::Deleted: ++stats.deleted; break;
                     case OpResult::Outcome::Duplicate:
                         ++stats.duplicates;
+                        stats.duplicatePaths.push_back(batchPaths[i]);
                         LOG_INFO("indexer", "skip duplicate " << batchPaths[i] << " (same SHA-256 as "
                                                               << applied.results[i].duplicateOf << ")");
                         break;
@@ -213,6 +214,7 @@ void IndexingPipeline::writerLoop(ResultQueue& results, TaskQueue& tasks, Pipeli
                 {
                     std::lock_guard<std::mutex> lock(statsMutex);
                     ++stats.duplicates;
+                    stats.duplicatePaths.push_back(r.path);
                 }
                 if (!r.op) continue;
             }

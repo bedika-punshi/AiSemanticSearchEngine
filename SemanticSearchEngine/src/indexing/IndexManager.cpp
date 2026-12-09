@@ -79,16 +79,21 @@ IndexRunReport IndexManager::run(const RunInput& input)
         report.unchanged = plan.unchanged;
         report.excluded = plan.excluded;
 
-        // Skip files that already failed and have not changed since.
+        // Skip files that already failed (or were duplicates) and have not changed since.
         std::unordered_map<std::string, std::pair<long long, long long>> attempted;
         {
             std::vector<FileTask> keep;
             keep.reserve(plan.tasks.size());
             for (auto& t : plan.tasks)
             {
+                const auto sig = std::make_pair(t.size, t.mtimeNs);
                 const auto f = failedFiles_.find(t.path);
-                if (!input.full && !input.paths && f != failedFiles_.end() &&
-                    f->second == std::make_pair(t.size, t.mtimeNs))
+                const auto d = duplicateFiles_.find(t.path);
+                // Remembered duplicates are re-checked when this run deletes something:
+                // the deleted file may be the original they duplicated.
+                const bool known = (f != failedFiles_.end() && f->second == sig) ||
+                                   (plan.deletions.empty() && d != duplicateFiles_.end() && d->second == sig);
+                if (!input.full && !input.paths && known)
                 {
                     ++report.knownFailures;
                     continue;
@@ -98,7 +103,11 @@ IndexRunReport IndexManager::run(const RunInput& input)
             }
             plan.tasks = std::move(keep);
         }
-        for (const auto& d : plan.deletions) failedFiles_.erase(d);
+        for (const auto& d : plan.deletions)
+        {
+            failedFiles_.erase(d);
+            duplicateFiles_.erase(d);
+        }
 
         PipelineOptions po;
         po.documentsRoot = options_.documentsRoot;
@@ -111,23 +120,52 @@ IndexRunReport IndexManager::run(const RunInput& input)
             activePipeline_ = &pipeline;
             if (stopping_) pipeline.stop();
         }
-        report.stats = pipeline.run(
-            [&](const IndexingPipeline::Sink& sink) {
-                for (auto& t : plan.tasks)
-                    if (!sink.submit(std::move(t))) return;
-                for (auto& d : plan.deletions)
-                    if (!sink.submitDelete(d)) return;
-            },
-            // Each committed batch is immediately searchable: tell the caches.
-            [this](long long generation) { notify(generation); });
+        // Each committed batch is immediately searchable: tell the caches.
+        const auto onBatch = [this](long long generation) { notify(generation); };
+        // Phase 1: deletions, committed before any new file is hashed, so a file whose
+        // bytes equal a file deleted in this run is not mistaken for its duplicate.
+        if (!plan.deletions.empty())
+        {
+            report.stats = pipeline.run(
+                [&](const IndexingPipeline::Sink& sink) {
+                    for (auto& d : plan.deletions)
+                        if (!sink.submitDelete(d)) return;
+                },
+                onBatch);
+        }
+        // Phase 2: new and changed files.
+        bool stopRequested = false;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex_);
+            stopRequested = stopping_;
+        }
+        if (!plan.tasks.empty() && report.stats.fatalError.empty() && !report.stats.cancelled && !stopRequested)
+        {
+            report.stats.merge(pipeline.run(
+                [&](const IndexingPipeline::Sink& sink) {
+                    for (auto& t : plan.tasks)
+                        if (!sink.submit(std::move(t))) return;
+                },
+                onBatch));
+        }
         {
             std::lock_guard<std::mutex> lock(stateMutex_);
             activePipeline_ = nullptr;
         }
         if (!report.stats.fatalError.empty()) report.error = report.stats.fatalError;
-        for (const auto& [path, sig] : attempted) failedFiles_.erase(path);
+        // A deleted or changed file may have been the original that others duplicated:
+        // forget remembered duplicates so the next scan re-checks them.
+        if (report.stats.deleted > 0 || report.stats.updated > 0) duplicateFiles_.clear();
+        for (const auto& [path, sig] : attempted)
+        {
+            failedFiles_.erase(path);
+            duplicateFiles_.erase(path);
+        }
         for (const auto& [path, reason] : report.stats.failures)
             if (auto a = attempted.find(path); a != attempted.end()) failedFiles_[path] = a->second;
+        // Duplicates are skipped the same way until they change (a full rescan re-checks them).
+        for (const auto& path : report.stats.duplicatePaths)
+            if (auto a = attempted.find(path); a != attempted.end()) duplicateFiles_[path] = a->second;
 
         if (report.stats.batches > 0)
         {
@@ -172,6 +210,7 @@ std::optional<Database::DeletedDocument> IndexManager::deleteDocument(long long 
     std::lock_guard<std::mutex> runLock(runMutex_);
     auto deleted = db_.deleteDocument(documentId);
     if (!deleted) return std::nullopt;
+    duplicateFiles_.clear(); // its duplicates may now be indexable
     index_.remove(deleted->chunkIds);
     notify(deleted->generation);
     if (index_.needsCompaction())
@@ -259,6 +298,10 @@ void IndexManager::backgroundLoop()
             input.trigger = queuedTrigger_;
             queued_ = false;
             queuedFull_ = false;
+            // Mark running in the same critical section, so status() never shows
+            // "idle" between taking the request and starting the run.
+            running_ = true;
+            currentTrigger_ = input.trigger;
         }
         run(input); // errors are logged and recorded in status().last
     }

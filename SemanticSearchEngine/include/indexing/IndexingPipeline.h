@@ -51,10 +51,36 @@ struct PipelineStats
     double writerDbSeconds = 0;
     double writerIndexSeconds = 0;
     std::vector<std::pair<std::string, std::string>> failures; // path, reason
+    std::vector<std::string> duplicatePaths; // skipped: same bytes as an indexed file
     std::string fatalError; // non-empty if the run was aborted
     bool cancelled = false;
 
     bool changedIndex() const { return inserted + updated + deleted > 0 || chunksRemoved > 0; }
+
+    // Adds the counts of a later phase of the same run.
+    void merge(const PipelineStats& o)
+    {
+        queued += o.queued;
+        inserted += o.inserted;
+        updated += o.updated;
+        touched += o.touched;
+        deleted += o.deleted;
+        duplicates += o.duplicates;
+        failed += o.failed;
+        chunksAdded += o.chunksAdded;
+        chunksRemoved += o.chunksRemoved;
+        batches += o.batches;
+        if (o.batches > 0) generation = o.generation;
+        seconds += o.seconds;
+        workerParseSeconds += o.workerParseSeconds;
+        workerEmbedSeconds += o.workerEmbedSeconds;
+        writerDbSeconds += o.writerDbSeconds;
+        writerIndexSeconds += o.writerIndexSeconds;
+        failures.insert(failures.end(), o.failures.begin(), o.failures.end());
+        duplicatePaths.insert(duplicatePaths.end(), o.duplicatePaths.begin(), o.duplicatePaths.end());
+        if (fatalError.empty()) fatalError = o.fatalError;
+        cancelled = cancelled || o.cancelled;
+    }
 };
 
 // Producer -> [bounded queue] -> N workers -> [bounded queue] -> 1 writer

@@ -28,9 +28,9 @@ struct SearchRequest
 struct SearchHit
 {
     DocumentRecord document;
-    double score = 0;        // ranking score: RRF (hybrid), cosine (semantic), ts_rank_cd (keyword), 0 (filter-only)
+    double score = 0;        // ranking score: RRF (hybrid), cosine (semantic), ts_rank (keyword), 0 (filter-only)
     double similarity = 0;   // cosine similarity of the best semantic chunk (0 if not in the semantic list)
-    double keywordScore = 0; // ts_rank_cd of the best keyword chunk (0 if not in the keyword list)
+    double keywordScore = 0; // ts_rank of the best keyword chunk (0 if not in the keyword list)
     int semanticRank = 0;    // 1-based rank in the semantic list, 0 = absent
     int keywordRank = 0;     // 1-based rank in the keyword list, 0 = absent
     long long chunkId = -1;

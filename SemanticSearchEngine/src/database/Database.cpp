@@ -502,9 +502,10 @@ std::unordered_set<long long> Database::filteredDocumentIds(const MetadataFilter
 std::vector<KeywordHit> Database::keywordSearch(const std::string& query, const MetadataFilter& f, int limit)
 {
     // OR-semantics over the stemmed query terms (plainto_tsquery would AND them, which
-    // returns nothing for most natural-language questions). Ranked with ts_rank_cd,
-    // normalised by document length (flag 1). Note: this is PostgreSQL's cover-density
-    // ranking, not textbook BM25.
+    // returns nothing for most natural-language questions). Ranked with ts_rank
+    // (term frequency, normalised by document length: flag 1). This is PostgreSQL's
+    // ranking, not textbook BM25 (no IDF). ts_rank_cd was measured at 4.4 s vs 0.17 s
+    // for a 120-term query over 13k chunks, so it is not used.
     std::vector<pg::Param> p = {pg::Param::text(query)};
     const std::string where = filterSql(f, p);
     p.push_back(pg::Param::int64(limit));
@@ -512,7 +513,7 @@ std::vector<KeywordHit> Database::keywordSearch(const std::string& query, const 
     auto c = pool_.acquire();
     auto r = c->exec(
         "WITH q AS (SELECT NULLIF(replace(plainto_tsquery('english', $1)::text, ' & ', ' | '), '')::tsquery AS query) "
-        "SELECT ch.id, ch.document_id, ts_rank_cd(ch.tsv, q.query, 1) AS rank "
+        "SELECT ch.id, ch.document_id, ts_rank(ch.tsv, q.query, 1) AS rank "
         "FROM q, chunks ch JOIN documents d ON d.id = ch.document_id "
         "WHERE q.query IS NOT NULL AND ch.tsv @@ q.query" +
             where + " ORDER BY rank DESC, ch.id LIMIT " + limitParam,

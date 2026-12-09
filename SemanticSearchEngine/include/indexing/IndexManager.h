@@ -37,7 +37,7 @@ struct IndexRunReport
     long long scanned = 0;
     long long unchanged = 0;
     long long excluded = 0;
-    long long knownFailures = 0; // failed before and unchanged since: not retried
+    long long knownFailures = 0; // failed/duplicate before and unchanged since: not retried
     long long unsupported = 0;
     std::vector<std::string> scanErrors;
     PipelineStats stats;
@@ -132,9 +132,10 @@ private:
     bool stopping_ = false;
     std::thread background_;
 
-    // Files that failed to parse, by (size, mtime): not retried until they change
-    // (or a full rescan). Guarded by runMutex_.
+    // Files that failed to parse or duplicated another file's bytes, by (size, mtime):
+    // not retried until they change (or a full rescan). Guarded by runMutex_.
     std::unordered_map<std::string, std::pair<long long, long long>> failedFiles_;
+    std::unordered_map<std::string, std::pair<long long, long long>> duplicateFiles_;
 
     std::mutex listenersMutex_;
     std::vector<std::function<void(long long)>> listeners_;

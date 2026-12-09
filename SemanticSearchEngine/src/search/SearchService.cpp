@@ -268,7 +268,7 @@ SearchService::Ranking SearchService::keywordRanking(const std::string& query, c
         pairs.emplace_back(h.chunkId, h.rank);
     }
     out.docs = aggregateByDocument(pairs, [&](long long c) { return docOfChunk.at(c); });
-    out.strategy = "keyword:ts_rank_cd chunks=" + std::to_string(hits.size());
+    out.strategy = "keyword:ts_rank chunks=" + std::to_string(hits.size());
     return out;
 }
 
