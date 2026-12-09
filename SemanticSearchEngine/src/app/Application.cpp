@@ -41,6 +41,8 @@ Application::Application(Config config) : config_(std::move(config)), registry_(
     so.resultCacheTtl = std::chrono::seconds(config_.resultCacheTtlSeconds);
     so.embeddingCacheCapacity = config_.embeddingCacheCapacity;
     so.embeddingCacheTtl = std::chrono::seconds(config_.embeddingCacheTtlSeconds);
+    so.prefilterMaxSubset = config_.prefilterMaxSubset;
+    so.rrfK = config_.rrfK;
     search_ = std::make_unique<SearchService>(*db_, *index_, embedder_, so);
     // Any committed change to documents/chunks/vectors makes cached results stale.
     manager_->addChangeListener([this](long long) { search_->invalidateResults(); });

@@ -342,6 +342,9 @@ void ApiServer::Impl::routes()
                                {"tags", h.document.tags},
                                {"similarity", h.similarity},
                                {"score", h.score},
+                               {"keywordScore", h.keywordScore},
+                               {"semanticRank", h.semanticRank},
+                               {"keywordRank", h.keywordRank},
                                {"chunkIndex", h.chunkIndex},
                                {"snippet", h.snippet}});
             }

@@ -21,15 +21,18 @@ struct SearchRequest
     MetadataFilter filter;
     int limit = 10;
     int offset = 0;
-    SearchMode mode = SearchMode::Semantic;
+    SearchMode mode = SearchMode::Hybrid;
     bool useCache = true; // false: bypass the result cache (benchmarks: "cold" queries)
 };
 
 struct SearchHit
 {
     DocumentRecord document;
-    double score = 0;      // ranking score (cosine for semantic)
-    double similarity = 0; // cosine similarity of the best chunk (0 if none)
+    double score = 0;        // ranking score: RRF (hybrid), cosine (semantic), ts_rank_cd (keyword), 0 (filter-only)
+    double similarity = 0;   // cosine similarity of the best semantic chunk (0 if not in the semantic list)
+    double keywordScore = 0; // ts_rank_cd of the best keyword chunk (0 if not in the keyword list)
+    int semanticRank = 0;    // 1-based rank in the semantic list, 0 = absent
+    int keywordRank = 0;     // 1-based rank in the keyword list, 0 = absent
     long long chunkId = -1;
     int chunkIndex = -1;
     std::string snippet; // best-matching chunk, truncated
@@ -51,6 +54,9 @@ struct SearchOptions
     std::chrono::milliseconds resultCacheTtl{std::chrono::minutes(5)};
     std::size_t embeddingCacheCapacity = 4096; // 0 disables
     std::chrono::milliseconds embeddingCacheTtl{std::chrono::hours(1)};
+    long long prefilterMaxSubset = 20000; // filtered chunk count up to which we score the subset exactly
+    int rrfK = 60;                        // reciprocal rank fusion constant
+    int fusionDepth = 100;                // documents taken from each list before fusing
 };
 
 // Chunk-level retrieval with document-level results: every document is scored by
@@ -71,13 +77,24 @@ public:
     static std::string normalizeQuery(const std::string& q);
     static std::string cacheKey(const SearchRequest& r);
 
-    // Helpers shared with the hybrid ranking (exposed for tests).
+    // Helpers shared by the rankings (exposed for tests).
     struct DocScore
     {
         long long documentId = 0;
         long long chunkId = 0;
         float score = 0;
     };
+    struct Fused
+    {
+        long long documentId = 0;
+        double score = 0;
+        int semanticRank = 0, keywordRank = 0;
+        long long semanticChunk = -1, keywordChunk = -1;
+        float similarity = 0, keywordScore = 0;
+    };
+    // Reciprocal rank fusion: score(d) = sum over lists of 1 / (k + rank(d)).
+    static std::vector<Fused> fuseRrf(const std::vector<DocScore>& semantic, const std::vector<DocScore>& keyword,
+                                      int k);
     // Groups chunk hits by document, keeping the best chunk per document, in
     // descending score order. `docOf` maps chunk id -> document id (-1 = unknown).
     template <typename DocOf>
@@ -85,10 +102,17 @@ public:
                                                      DocOf&& docOf);
 
 private:
+    struct Ranking
+    {
+        std::vector<DocScore> docs; // best chunk per document, best first
+        std::string strategy;
+    };
     SearchResponse compute(const SearchRequest& request) const;
+    SearchResponse filterOnly(const SearchRequest& request) const;
     std::vector<float> queryEmbedding(const std::string& query) const;
-    SearchResponse semantic(const SearchRequest& request) const;
-    std::vector<SearchHit> materialize(const std::vector<DocScore>& page) const;
+    Ranking semanticRanking(const std::string& query, const MetadataFilter& filter, size_t needed) const;
+    Ranking keywordRanking(const std::string& query, const MetadataFilter& filter, size_t needed) const;
+    std::vector<SearchHit> materialize(const std::vector<Fused>& page) const;
 
     Database& db_;
     const VectorIndex& index_;

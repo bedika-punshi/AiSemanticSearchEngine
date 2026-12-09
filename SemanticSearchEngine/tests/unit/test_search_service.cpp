@@ -191,3 +191,126 @@ TEST(SearchCacheKey, NormalizesQueryAndIncludesFiltersAndPage)
     b.mode = SearchMode::Keyword;
     EXPECT_NE(SearchService::cacheKey(a), SearchService::cacheKey(b));
 }
+
+// ---------------------------------------------------------------- hybrid (item 8)
+
+TEST(SearchFusion, ReciprocalRankFusion)
+{
+    using DS = SearchService::DocScore;
+    // doc 1: semantic #1, keyword #3; doc 2: keyword #1 only; doc 3: semantic #2, keyword #2
+    const std::vector<DS> sem = {{1, 11, 0.9f}, {3, 31, 0.8f}};
+    const std::vector<DS> kw = {{2, 21, 5.f}, {3, 32, 4.f}, {1, 12, 3.f}};
+    const auto fused = SearchService::fuseRrf(sem, kw, 60);
+    ASSERT_EQ(fused.size(), 3u);
+    // 3: 1/62 + 1/62 = 0.03226 ; 1: 1/61 + 1/63 = 0.03227 -> 1 wins by a hair; 2: 1/61
+    EXPECT_EQ(fused[0].documentId, 1);
+    EXPECT_NEAR(fused[0].score, 1.0 / 61 + 1.0 / 63, 1e-12);
+    EXPECT_EQ(fused[1].documentId, 3);
+    EXPECT_EQ(fused[2].documentId, 2);
+    EXPECT_EQ(fused[2].semanticRank, 0);
+    EXPECT_EQ(fused[2].keywordRank, 1);
+    EXPECT_EQ(fused[1].semanticChunk, 31);
+    EXPECT_EQ(fused[1].keywordChunk, 32);
+}
+
+namespace
+{
+std::vector<long long> docIds(const SearchResponse& r)
+{
+    std::vector<long long> out;
+    for (const auto& h : r.hits) out.push_back(h.document.id);
+    return out;
+}
+} // namespace
+
+TEST_F(SearchServiceTest, PrefilterAndOverfetchAgreeOnFlatIndex)
+{
+    for (int i = 0; i < 30; ++i)
+        write((i % 3 == 0 ? "rare/" : "common/") + std::string("d") + std::to_string(i) + ".txt",
+              "Document " + std::to_string(i) + " text number " + std::to_string(i * 7) + ".");
+    ASSERT_TRUE(manager->rescan(false, "test").error.empty());
+
+    SearchRequest req;
+    req.query = "document text";
+    req.mode = SearchMode::Semantic;
+    req.filter.category = "rare";
+    req.limit = 5;
+
+    SearchOptions pre;
+    pre.resultCacheCapacity = 0;
+    SearchOptions over = pre;
+    over.prefilterMaxSubset = 1; // force the overfetch path
+    SearchService a(TestDb::instance().db(), *index, embedder, pre);
+    SearchService b(TestDb::instance().db(), *index, embedder, over);
+    const auto ra = a.search(req);
+    const auto rb = b.search(req);
+    EXPECT_NE(ra.strategy.find("prefilter"), std::string::npos) << ra.strategy;
+    EXPECT_NE(rb.strategy.find("overfetch"), std::string::npos) << rb.strategy;
+    EXPECT_EQ(ra.hits.size(), 5u);
+    EXPECT_EQ(docIds(ra), docIds(rb)); // both exact on a Flat index
+    EXPECT_EQ(ra.total, 10);           // the prefilter path sees the whole subset
+    for (const auto& h : ra.hits) EXPECT_EQ(h.document.category, "rare");
+}
+
+TEST_F(SearchServiceTest, KeywordModeUsesFullTextSearchWithStemming)
+{
+    write("a.txt", "The indexer was indexing thousands of files overnight.");
+    write("b.txt", "Bananas are yellow and rich in potassium.");
+    write("c.txt", "Completely unrelated prose about the weather.");
+    ASSERT_TRUE(manager->rescan(false, "test").error.empty());
+    SearchRequest req;
+    req.mode = SearchMode::Keyword;
+    req.query = "indexes banana"; // stems: index, banana (OR semantics)
+    const auto r = service().search(req);
+    ASSERT_EQ(r.hits.size(), 2u);
+    std::set<std::string> names;
+    for (const auto& h : r.hits)
+    {
+        names.insert(fs::path(h.document.filePath).filename().string());
+        EXPECT_GT(h.keywordScore, 0);
+        EXPECT_EQ(h.semanticRank, 0);
+    }
+    EXPECT_EQ(names, (std::set<std::string>{"a.txt", "b.txt"}));
+    req.query = "zebra";
+    EXPECT_TRUE(service().search(req).hits.empty());
+}
+
+TEST_F(SearchServiceTest, HybridFusesBothListsAndKeepsSemanticSnippet)
+{
+    write("exact.txt", "Kubernetes operators reconcile desired state.");
+    write("other1.txt", "Gardening tips for spring tomatoes.");
+    write("other2.txt", "A recipe for sourdough bread.");
+    ASSERT_TRUE(manager->rescan(false, "test").error.empty());
+    SearchRequest req;
+    req.query = "Kubernetes operators reconcile desired state."; // exact text: top in both lists
+    const auto r = service().search(req);
+    ASSERT_FALSE(r.hits.empty());
+    EXPECT_EQ(fs::path(r.hits[0].document.filePath).filename(), "exact.txt");
+    EXPECT_EQ(r.hits[0].semanticRank, 1);
+    EXPECT_EQ(r.hits[0].keywordRank, 1);
+    EXPECT_NEAR(r.hits[0].score, 2.0 / 61, 1e-9);
+    EXPECT_NEAR(r.hits[0].similarity, 1.0, 1e-5);
+    EXPECT_NE(r.strategy.find("hybrid-rrf"), std::string::npos);
+    EXPECT_EQ(r.total, 3); // every doc is in the semantic list
+    for (size_t i = 1; i < r.hits.size(); ++i) EXPECT_EQ(r.hits[i].keywordRank, 0);
+}
+
+TEST_F(SearchServiceTest, FilterOnlyQueriesAreOrderedByRecency)
+{
+    write("notes/old.txt", "Old note.");
+    write("notes/new.txt", "New note.");
+    write("misc/x.txt", "Other.");
+    const auto now = fs::last_write_time(root / "notes/new.txt");
+    fs::last_write_time(root / "notes/old.txt", now - std::chrono::hours(48));
+    ASSERT_TRUE(manager->rescan(false, "test").error.empty());
+
+    SearchRequest req;
+    req.filter.category = "notes";
+    const auto r = service().search(req);
+    EXPECT_EQ(r.strategy, "filter-only:recency");
+    EXPECT_EQ(r.total, 2);
+    ASSERT_EQ(r.hits.size(), 2u);
+    EXPECT_EQ(fs::path(r.hits[0].document.filePath).filename(), "new.txt");
+    EXPECT_EQ(fs::path(r.hits[1].document.filePath).filename(), "old.txt");
+    EXPECT_EQ(r.hits[0].snippet, "New note.");
+}

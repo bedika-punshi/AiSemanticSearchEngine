@@ -536,6 +536,19 @@ std::unordered_map<long long, ChunkRow> Database::getChunks(const std::vector<lo
     return out;
 }
 
+std::unordered_map<long long, ChunkRow> Database::firstChunks(const std::vector<long long>& documentIds)
+{
+    std::unordered_map<long long, ChunkRow> out;
+    if (documentIds.empty()) return out;
+    auto c = pool_.acquire();
+    auto r = c->exec("SELECT id, document_id, chunk_index, content FROM chunks "
+                     "WHERE document_id = ANY($1::bigint[]) AND chunk_index = 0",
+                     {pg::Param::int64Array(documentIds)});
+    for (int i = 0; i < r.rows(); ++i)
+        out[r.i64(i, 1)] = ChunkRow{r.i64(i, 0), r.i64(i, 1), static_cast<int>(r.i64(i, 2)), r.str(i, 3)};
+    return out;
+}
+
 std::unordered_map<long long, DocumentRecord> Database::getDocuments(const std::vector<long long>& ids)
 {
     std::unordered_map<long long, DocumentRecord> out;

@@ -81,8 +81,6 @@ SearchResponse SearchService::search(const SearchRequest& request) const
     return res;
 }
 
-SearchResponse SearchService::compute(const SearchRequest& request) const { return semantic(request); }
-
 std::vector<float> SearchService::queryEmbedding(const std::string& query) const
 {
     // The model is uncased, so case and spacing do not change the embedding.
@@ -93,83 +91,238 @@ std::vector<float> SearchService::queryEmbedding(const std::string& query) const
     return v;
 }
 
-SearchResponse SearchService::semantic(const SearchRequest& request) const
+std::vector<SearchService::Fused> SearchService::fuseRrf(const std::vector<DocScore>& semantic,
+                                                         const std::vector<DocScore>& keyword, int k)
 {
-    SearchResponse out;
+    std::unordered_map<long long, Fused> byDoc;
+    for (size_t i = 0; i < semantic.size(); ++i)
+    {
+        Fused& f = byDoc[semantic[i].documentId];
+        f.documentId = semantic[i].documentId;
+        f.semanticRank = static_cast<int>(i) + 1;
+        f.semanticChunk = semantic[i].chunkId;
+        f.similarity = semantic[i].score;
+        f.score += 1.0 / (k + f.semanticRank);
+    }
+    for (size_t i = 0; i < keyword.size(); ++i)
+    {
+        Fused& f = byDoc[keyword[i].documentId];
+        f.documentId = keyword[i].documentId;
+        f.keywordRank = static_cast<int>(i) + 1;
+        f.keywordChunk = keyword[i].chunkId;
+        f.keywordScore = keyword[i].score;
+        f.score += 1.0 / (k + f.keywordRank);
+    }
+    std::vector<Fused> out;
+    out.reserve(byDoc.size());
+    for (auto& [doc, f] : byDoc) out.push_back(f);
+    std::sort(out.begin(), out.end(), [](const Fused& a, const Fused& b) {
+        return a.score != b.score ? a.score > b.score : a.documentId < b.documentId;
+    });
+    return out;
+}
+
+SearchResponse SearchService::compute(const SearchRequest& request) const
+{
     if (text::trim(request.query).empty())
     {
-        out.strategy = "empty";
-        return out;
+        if (!request.filter.empty()) return filterOnly(request);
+        SearchResponse empty;
+        empty.strategy = "empty";
+        return empty;
     }
-    const std::vector<float> q = queryEmbedding(request.query);
 
-    // Post-filter: rank chunks with FAISS, then keep documents matching the filter.
-    std::unordered_set<long long> allowed;
-    const bool filtered = !request.filter.empty();
-    if (filtered)
+    const size_t needed = static_cast<size_t>(request.offset) + static_cast<size_t>(request.limit);
+    std::vector<Fused> ranked;
+    std::string strategy;
+    switch (request.mode)
     {
-        allowed = db_.filteredDocumentIds(request.filter);
-        if (allowed.empty())
+        case SearchMode::Semantic:
+        {
+            Ranking r = semanticRanking(request.query, request.filter, needed);
+            ranked = fuseRrf(r.docs, {}, options_.rrfK);
+            for (auto& f : ranked) f.score = f.similarity; // rank by cosine
+            strategy = r.strategy;
+            break;
+        }
+        case SearchMode::Keyword:
+        {
+            Ranking r = keywordRanking(request.query, request.filter, needed);
+            ranked = fuseRrf({}, r.docs, options_.rrfK);
+            for (auto& f : ranked) f.score = f.keywordScore;
+            strategy = r.strategy;
+            break;
+        }
+        case SearchMode::Hybrid:
+        {
+            const size_t depth = std::max(needed, static_cast<size_t>(options_.fusionDepth));
+            Ranking sem = semanticRanking(request.query, request.filter, depth);
+            Ranking kw = keywordRanking(request.query, request.filter, depth);
+            if (sem.docs.size() > depth) sem.docs.resize(depth);
+            if (kw.docs.size() > depth) kw.docs.resize(depth);
+            ranked = fuseRrf(sem.docs, kw.docs, options_.rrfK);
+            strategy = "hybrid-rrf(k=" + std::to_string(options_.rrfK) + ") [" + sem.strategy + "] [" + kw.strategy + "]";
+            break;
+        }
+    }
+
+    SearchResponse out;
+    out.total = static_cast<long long>(ranked.size());
+    out.strategy = strategy;
+    if (static_cast<size_t>(request.offset) >= ranked.size()) return out;
+    const auto first = ranked.begin() + request.offset;
+    const auto last = ranked.begin() + static_cast<long>(std::min(needed, ranked.size()));
+    out.hits = materialize(std::vector<Fused>(first, last));
+    return out;
+}
+
+SearchService::Ranking SearchService::semanticRanking(const std::string& query, const MetadataFilter& filter,
+                                                      size_t needed) const
+{
+    Ranking out;
+    const std::vector<float> q = queryEmbedding(query);
+    const auto docOf = [&](long long chunkId) { return index_.documentOf(chunkId); };
+
+    if (!filter.empty())
+    {
+        // Pre-filter: ask PostgreSQL how many chunks match first.
+        const long long matching = db_.countFilteredChunks(filter);
+        if (matching == 0)
         {
             out.strategy = "semantic:filter-matches-nothing";
             return out;
         }
+        if (matching <= options_.prefilterMaxSubset)
+        {
+            // Small subset: score exactly those chunks and nothing else.
+            const std::vector<long long> ids = db_.filteredChunkIds(filter);
+            const auto hits = index_.searchSubset(q.data(), static_cast<int>(ids.size()), ids);
+            std::vector<std::pair<long long, float>> pairs;
+            pairs.reserve(hits.size());
+            for (const auto& h : hits) pairs.emplace_back(h.id, h.score);
+            out.docs = aggregateByDocument(pairs, docOf);
+            out.strategy = "semantic:prefilter subset=" + std::to_string(ids.size());
+            return out;
+        }
+        // Large subset: search the whole index, overfetching in proportion to how
+        // selective the filter is, and keep only matching documents.
+        const std::unordered_set<long long> allowed = db_.filteredDocumentIds(filter);
+        const long long indexSize = std::max<long long>(index_.size(), 1);
+        const double selectivity = static_cast<double>(matching) / static_cast<double>(indexSize);
+        long long k = std::max<long long>(options_.minCandidateChunks,
+                                          static_cast<long long>(static_cast<double>(needed) * 5.0 / selectivity));
+        int rounds = 0;
+        for (;;)
+        {
+            ++rounds;
+            k = std::min(k, indexSize);
+            const auto hits = index_.search(q.data(), static_cast<int>(k));
+            std::vector<std::pair<long long, float>> pairs;
+            pairs.reserve(hits.size());
+            for (const auto& h : hits) pairs.emplace_back(h.id, h.score);
+            out.docs = aggregateByDocument(pairs, [&](long long c) {
+                const long long d = index_.documentOf(c);
+                return allowed.count(d) ? d : -1;
+            });
+            if (out.docs.size() >= needed || k >= indexSize || static_cast<long long>(hits.size()) < k) break;
+            k *= 4;
+        }
+        out.strategy = "semantic:overfetch k=" + std::to_string(k) + " rounds=" + std::to_string(rounds) +
+                       " matching=" + std::to_string(matching);
+        return out;
     }
 
-    const size_t needed = static_cast<size_t>(request.offset) + static_cast<size_t>(request.limit);
-    const long long indexSize = index_.size();
+    const long long indexSize = std::max<long long>(index_.size(), 1);
     long long k = std::max<long long>(options_.minCandidateChunks, static_cast<long long>(needed) * 5);
-    std::vector<DocScore> docs;
     int rounds = 0;
     for (;;)
     {
         ++rounds;
-        k = std::min(k, std::max<long long>(indexSize, 1));
+        k = std::min(k, indexSize);
         const auto hits = index_.search(q.data(), static_cast<int>(k));
         std::vector<std::pair<long long, float>> pairs;
         pairs.reserve(hits.size());
         for (const auto& h : hits) pairs.emplace_back(h.id, h.score);
-        docs = aggregateByDocument(pairs, [&](long long chunkId) {
-            const long long d = index_.documentOf(chunkId);
-            return (filtered && !allowed.count(d)) ? -1 : d;
-        });
+        out.docs = aggregateByDocument(pairs, docOf);
         // Enough documents, or FAISS has nothing more to give.
-        if (docs.size() >= needed || static_cast<long long>(hits.size()) < k || k >= indexSize) break;
-        k *= 4; // many chunks per document or a selective filter: overfetch more
+        if (out.docs.size() >= needed || k >= indexSize || static_cast<long long>(hits.size()) < k) break;
+        k *= 4; // many chunks per document: fetch deeper
     }
-
-    out.total = static_cast<long long>(docs.size());
-    out.strategy = std::string(filtered ? "semantic+postfilter" : "semantic") + " k=" + std::to_string(k) +
-                   " rounds=" + std::to_string(rounds);
-    if (static_cast<size_t>(request.offset) >= docs.size()) return out;
-    const auto first = docs.begin() + request.offset;
-    const auto last = docs.begin() + static_cast<long>(std::min(needed, docs.size()));
-    out.hits = materialize(std::vector<DocScore>(first, last));
+    out.strategy = "semantic k=" + std::to_string(k) + " rounds=" + std::to_string(rounds);
     return out;
 }
 
-std::vector<SearchHit> SearchService::materialize(const std::vector<DocScore>& page) const
+SearchService::Ranking SearchService::keywordRanking(const std::string& query, const MetadataFilter& filter,
+                                                     size_t needed) const
+{
+    Ranking out;
+    // Chunk-level hits; several chunks of one document collapse into one entry.
+    const int chunkLimit = static_cast<int>(std::min<size_t>(needed * 5, 5000));
+    const auto hits = db_.keywordSearch(query, filter, std::max(chunkLimit, 50));
+    std::unordered_map<long long, long long> docOfChunk;
+    std::vector<std::pair<long long, float>> pairs;
+    pairs.reserve(hits.size());
+    for (const auto& h : hits)
+    {
+        docOfChunk[h.chunkId] = h.documentId;
+        pairs.emplace_back(h.chunkId, h.rank);
+    }
+    out.docs = aggregateByDocument(pairs, [&](long long c) { return docOfChunk.at(c); });
+    out.strategy = "keyword:ts_rank_cd chunks=" + std::to_string(hits.size());
+    return out;
+}
+
+SearchResponse SearchService::filterOnly(const SearchRequest& request) const
+{
+    // No text: list matching documents, most recently modified first.
+    SearchResponse out;
+    const auto docs = db_.listDocuments(request.filter, request.limit, request.offset, &out.total);
+    std::vector<long long> ids;
+    for (const auto& d : docs) ids.push_back(d.id);
+    const auto first = db_.firstChunks(ids);
+    for (const auto& d : docs)
+    {
+        SearchHit h;
+        h.document = d;
+        if (const auto c = first.find(d.id); c != first.end())
+        {
+            h.chunkId = c->second.id;
+            h.chunkIndex = c->second.chunkIndex;
+            h.snippet = utf8::truncate(c->second.content, static_cast<size_t>(options_.snippetBytes));
+            if (h.snippet.size() < c->second.content.size()) h.snippet += "...";
+        }
+        out.hits.push_back(std::move(h));
+    }
+    out.strategy = "filter-only:recency";
+    return out;
+}
+
+std::vector<SearchHit> SearchService::materialize(const std::vector<Fused>& page) const
 {
     std::vector<long long> chunkIds, docIds;
-    for (const auto& d : page)
+    for (const auto& f : page)
     {
-        chunkIds.push_back(d.chunkId);
-        docIds.push_back(d.documentId);
+        chunkIds.push_back(f.semanticChunk >= 0 ? f.semanticChunk : f.keywordChunk);
+        docIds.push_back(f.documentId);
     }
     const auto chunks = db_.getChunks(chunkIds);
     const auto documents = db_.getDocuments(docIds);
     std::vector<SearchHit> hits;
     hits.reserve(page.size());
-    for (const auto& d : page)
+    for (size_t i = 0; i < page.size(); ++i)
     {
-        const auto doc = documents.find(d.documentId);
+        const Fused& f = page[i];
+        const auto doc = documents.find(f.documentId);
         if (doc == documents.end()) continue; // deleted while we were searching
         SearchHit h;
         h.document = doc->second;
-        h.score = d.score;
-        h.similarity = d.score;
-        h.chunkId = d.chunkId;
-        if (const auto c = chunks.find(d.chunkId); c != chunks.end())
+        h.score = f.score;
+        h.similarity = f.similarity;
+        h.keywordScore = f.keywordScore;
+        h.semanticRank = f.semanticRank;
+        h.keywordRank = f.keywordRank;
+        h.chunkId = chunkIds[i];
+        if (const auto c = chunks.find(chunkIds[i]); c != chunks.end())
         {
             h.chunkIndex = c->second.chunkIndex;
             h.snippet = utf8::truncate(c->second.content, static_cast<size_t>(options_.snippetBytes));

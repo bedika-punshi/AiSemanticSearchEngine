@@ -177,6 +177,8 @@ public:
     std::unordered_set<long long> filteredDocumentIds(const MetadataFilter& f);
     std::vector<KeywordHit> keywordSearch(const std::string& query, const MetadataFilter& f, int limit);
     std::unordered_map<long long, ChunkRow> getChunks(const std::vector<long long>& ids);
+    // First chunk (chunk_index 0) of each document, keyed by document id.
+    std::unordered_map<long long, ChunkRow> firstChunks(const std::vector<long long>& documentIds);
     std::unordered_map<long long, DocumentRecord> getDocuments(const std::vector<long long>& ids);
     // Documents matching the filter, newest file first. total = all matches.
     std::vector<DocumentRecord> listDocuments(const MetadataFilter& f, int limit, int offset, long long* total);
