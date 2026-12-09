@@ -29,8 +29,7 @@ const char* toString(SearchMode m)
     return "?";
 }
 
-SearchService::SearchService(Database& db, const VectorIndex& index, const IEmbedder& embedder,
-                             SearchOptions options)
+SearchService::SearchService(Database& db, const VectorIndex& index, const IEmbedder& embedder, SearchOptions options)
     : db_(db), index_(index), embedder_(embedder), options_(options),
       results_(options.resultCacheCapacity, options.resultCacheTtl),
       embeddings_(options.embeddingCacheCapacity, options.embeddingCacheTtl)
@@ -116,9 +115,8 @@ std::vector<SearchService::Fused> SearchService::fuseRrf(const std::vector<DocSc
     std::vector<Fused> out;
     out.reserve(byDoc.size());
     for (auto& [doc, f] : byDoc) out.push_back(f);
-    std::sort(out.begin(), out.end(), [](const Fused& a, const Fused& b) {
-        return a.score != b.score ? a.score > b.score : a.documentId < b.documentId;
-    });
+    std::sort(out.begin(), out.end(), [](const Fused& a, const Fused& b)
+              { return a.score != b.score ? a.score > b.score : a.documentId < b.documentId; });
     return out;
 }
 
@@ -161,7 +159,8 @@ SearchResponse SearchService::compute(const SearchRequest& request) const
             if (sem.docs.size() > depth) sem.docs.resize(depth);
             if (kw.docs.size() > depth) kw.docs.resize(depth);
             ranked = fuseRrf(sem.docs, kw.docs, options_.rrfK);
-            strategy = "hybrid-rrf(k=" + std::to_string(options_.rrfK) + ") [" + sem.strategy + "] [" + kw.strategy + "]";
+            strategy =
+                "hybrid-rrf(k=" + std::to_string(options_.rrfK) + ") [" + sem.strategy + "] [" + kw.strategy + "]";
             break;
         }
     }
@@ -220,10 +219,12 @@ SearchService::Ranking SearchService::semanticRanking(const std::string& query, 
             std::vector<std::pair<long long, float>> pairs;
             pairs.reserve(hits.size());
             for (const auto& h : hits) pairs.emplace_back(h.id, h.score);
-            out.docs = aggregateByDocument(pairs, [&](long long c) {
-                const long long d = index_.documentOf(c);
-                return allowed.count(d) ? d : -1;
-            });
+            out.docs = aggregateByDocument(pairs,
+                                           [&](long long c)
+                                           {
+                                               const long long d = index_.documentOf(c);
+                                               return allowed.count(d) ? d : -1;
+                                           });
             if (out.docs.size() >= needed || k >= indexSize || static_cast<long long>(hits.size()) < k) break;
             k *= 4;
         }

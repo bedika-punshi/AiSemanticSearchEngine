@@ -63,8 +63,8 @@ TEST(LruCache, ClearInvalidatesAndRejectsStalePuts)
 {
     LruCache<int, int> c(10, std::chrono::milliseconds(0));
     c.put(1, 10);
-    const auto epoch = c.epoch(); // a search starts computing...
-    c.clear();                    // ...the index changes...
+    const auto epoch = c.epoch();      // a search starts computing...
+    c.clear();                         // ...the index changes...
     EXPECT_FALSE(c.put(2, 20, epoch)); // ...so its result must not be cached
     EXPECT_FALSE(c.get(1));
     EXPECT_FALSE(c.get(2));
@@ -87,15 +87,17 @@ TEST(LruCache, ConcurrentAccessKeepsInvariants)
     std::atomic<bool> bad{false};
     std::vector<std::thread> threads;
     for (int t = 0; t < 8; ++t)
-        threads.emplace_back([&, t] {
-            for (int i = 0; i < 20000; ++i)
+        threads.emplace_back(
+            [&, t]
             {
-                const int k = (i * 7 + t) % 200;
-                if (auto v = c.get(k); v && *v != std::to_string(k)) bad = true;
-                c.put(k, std::to_string(k));
-                if (i % 5000 == 0 && t == 0) c.clear();
-            }
-        });
+                for (int i = 0; i < 20000; ++i)
+                {
+                    const int k = (i * 7 + t) % 200;
+                    if (auto v = c.get(k); v && *v != std::to_string(k)) bad = true;
+                    c.put(k, std::to_string(k));
+                    if (i % 5000 == 0 && t == 0) c.clear();
+                }
+            });
     for (auto& th : threads) th.join();
     EXPECT_FALSE(bad.load());
     const auto s = c.stats();

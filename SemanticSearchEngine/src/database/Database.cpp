@@ -34,9 +34,12 @@ std::vector<std::string> parseTextArray(const std::string& s)
         const char c = s[i];
         if (inQuotes)
         {
-            if (c == '\\' && i + 2 < s.size()) cur.push_back(s[++i]);
-            else if (c == '"') inQuotes = false;
-            else cur.push_back(c);
+            if (c == '\\' && i + 2 < s.size())
+                cur.push_back(s[++i]);
+            else if (c == '"')
+                inQuotes = false;
+            else
+                cur.push_back(c);
         }
         else if (c == '"')
         {
@@ -139,7 +142,8 @@ std::vector<long long> chunkIdsOf(pg::Connection& c, long long docId)
 
 std::string MetadataFilter::cacheKey() const
 {
-    auto part = [](const std::optional<std::string>& v) {
+    auto part = [](const std::optional<std::string>& v)
+    {
         if (!v) return std::string("-");
         std::string s = *v;
         std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
@@ -218,8 +222,7 @@ std::unordered_map<std::string, FileState> Database::loadFileStates()
     auto r = c->exec("SELECT file_path, id, file_size, mtime_ns, content_hash FROM documents");
     std::unordered_map<std::string, FileState> out;
     out.reserve(static_cast<size_t>(r.rows()));
-    for (int i = 0; i < r.rows(); ++i)
-        out[r.str(i, 0)] = FileState{r.i64(i, 1), r.i64(i, 2), r.i64(i, 3), r.str(i, 4)};
+    for (int i = 0; i < r.rows(); ++i) out[r.str(i, 0)] = FileState{r.i64(i, 1), r.i64(i, 2), r.i64(i, 3), r.str(i, 4)};
     return out;
 }
 
@@ -293,8 +296,8 @@ BatchResult Database::applyBatch(const std::vector<WriteOp>& ops)
         OpResult& res = out.results[i];
         if (const auto* up = std::get_if<UpsertOp>(&ops[i]))
         {
-            auto existing = c->exec("SELECT id FROM documents WHERE file_path = $1 FOR UPDATE",
-                                    {pg::Param::text(up->path)});
+            auto existing =
+                c->exec("SELECT id FROM documents WHERE file_path = $1 FOR UPDATE", {pg::Param::text(up->path)});
             const bool exists = existing.rows() > 0;
             const long long existingId = exists ? existing.i64(0, 0) : 0;
 
@@ -324,7 +327,7 @@ BatchResult Database::applyBatch(const std::vector<WriteOp>& ops)
             hashesThisBatch[up->contentHash] = up->path;
 
             const std::vector<pg::Param> meta = {
-                pg::Param::text(up->path),         pg::Param::text(up->meta.title),
+                pg::Param::text(up->path),          pg::Param::text(up->meta.title),
                 pg::Param::text(up->meta.fileType), pg::Param::text(up->meta.author),
                 pg::Param::text(up->meta.category), pg::Param::textArray(normalisedTags(up->meta.tags)),
                 pg::Param::int64(up->size),         pg::Param::int64(up->mtimeNs),
@@ -422,15 +425,14 @@ std::optional<Database::DeletedDocument> Database::deleteDocument(long long docu
     c->exec("DELETE FROM documents WHERE id = $1", {pg::Param::int64(documentId)});
     c->exec("INSERT INTO excluded_paths (file_path) VALUES ($1) ON CONFLICT (file_path) DO NOTHING",
             {pg::Param::text(d.path)});
-    d.generation = c->exec("UPDATE index_state SET generation = generation + 1 WHERE id = 1 RETURNING generation")
-                       .i64(0, 0);
+    d.generation =
+        c->exec("UPDATE index_state SET generation = generation + 1 WHERE id = 1 RETURNING generation").i64(0, 0);
     tx.commit();
     return d;
 }
 
 // ====================================================================== rebuild
-void Database::forEachEmbedding(int dimension,
-                                const std::function<void(long long, long long, const float*)>& fn)
+void Database::forEachEmbedding(int dimension, const std::function<void(long long, long long, const float*)>& fn)
 {
     auto c = pool_.acquire();
     pg::Transaction tx(*c);
@@ -520,8 +522,7 @@ std::vector<KeywordHit> Database::keywordSearch(const std::string& query, const 
         p);
     std::vector<KeywordHit> hits;
     hits.reserve(static_cast<size_t>(r.rows()));
-    for (int i = 0; i < r.rows(); ++i)
-        hits.push_back({r.i64(i, 0), r.i64(i, 1), static_cast<float>(r.f64(i, 2))});
+    for (int i = 0; i < r.rows(); ++i) hits.push_back({r.i64(i, 0), r.i64(i, 1), static_cast<float>(r.f64(i, 2))});
     return hits;
 }
 
@@ -639,10 +640,11 @@ void Database::saveSearch(const std::string& query, int resultCount, double late
 std::vector<HistoryEntry> Database::history(int limit, int offset, long long* total)
 {
     auto c = pool_.acquire();
-    auto r = c->exec("SELECT query, to_char(searched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), result_count, "
-                     "COALESCE(latency_ms, -1) FROM search_history ORDER BY searched_at DESC, id DESC "
-                     "LIMIT $1 OFFSET $2",
-                     {pg::Param::int64(limit), pg::Param::int64(offset)});
+    auto r = c->exec(
+        "SELECT query, to_char(searched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), result_count, "
+        "COALESCE(latency_ms, -1) FROM search_history ORDER BY searched_at DESC, id DESC "
+        "LIMIT $1 OFFSET $2",
+        {pg::Param::int64(limit), pg::Param::int64(offset)});
     std::vector<HistoryEntry> out;
     for (int i = 0; i < r.rows(); ++i)
         out.push_back({r.str(i, 0), r.str(i, 1), static_cast<int>(r.i64(i, 2)), r.f64(i, 3)});

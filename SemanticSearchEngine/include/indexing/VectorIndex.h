@@ -14,7 +14,12 @@ struct Index;
 struct IDSelector;
 } // namespace faiss
 
-enum class IndexType { Flat, HNSW, IVF };
+enum class IndexType
+{
+    Flat,
+    HNSW,
+    IVF
+};
 
 IndexType parseIndexType(const std::string& s); // "flat" | "hnsw" | "ivf"
 std::string toString(IndexType t);
@@ -75,9 +80,9 @@ public:
     // from the index and scored directly, so recall is 100% for every index type.
     std::vector<VectorHit> searchSubset(const float* query, int k, const std::vector<long long>& ids) const;
 
-    long long size() const;            // live vectors
-    long long tombstones() const;      // HNSW only
-    bool needsCompaction() const;      // tombstones > 20% of stored vectors
+    long long size() const;                        // live vectors
+    long long tombstones() const;                  // HNSW only
+    bool needsCompaction() const;                  // tombstones > 20% of stored vectors
     long long documentOf(long long chunkId) const; // -1 if unknown
     const VectorIndexOptions& options() const { return options_; }
     std::string describe() const;
@@ -108,7 +113,7 @@ private:
     VectorIndexOptions options_;
     std::unique_ptr<faiss::Index> index_;
     std::unordered_map<long long, long long> chunkToDoc_; // live ids only
-    std::unordered_set<long long> tombstones_;           // HNSW
+    std::unordered_set<long long> tombstones_;            // HNSW
     std::unique_ptr<faiss::IDSelector> tombstoneSelector_;
     std::unique_ptr<faiss::IDSelector> tombstoneBatch_;
     mutable std::shared_mutex mutex_;

@@ -160,7 +160,8 @@ bool Tokenizer::loadVocab(const std::string& vocabPath)
     }
     if (vocab.empty()) return false;
 
-    auto idOf = [&vocab](const char* tok, int64_t fallback) {
+    auto idOf = [&vocab](const char* tok, int64_t fallback)
+    {
         auto it = vocab.find(tok);
         return it == vocab.end() ? fallback : it->second;
     };
@@ -177,7 +178,8 @@ std::vector<std::string> Tokenizer::basicTokenize(const std::string& text) const
     const std::vector<char32_t> norm = normalize(text);
     std::vector<std::string> words;
     std::string current;
-    auto flush = [&]() {
+    auto flush = [&]()
+    {
         if (!current.empty())
         {
             words.push_back(std::move(current));
@@ -218,7 +220,8 @@ void Tokenizer::wordPiece(const std::string& word, std::vector<std::string>* pie
     bounds.push_back(word.size());
     const std::size_t nChars = bounds.size() - 1;
 
-    auto emitUnk = [&]() {
+    auto emitUnk = [&]()
+    {
         if (pieces) pieces->push_back("[UNK]");
         if (ids) ids->push_back(unkId_);
     };

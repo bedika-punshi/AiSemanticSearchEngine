@@ -91,8 +91,8 @@ IndexingPipeline::WorkResult IndexingPipeline::process(const FileTask& task, Pip
     {
         if (static_cast<int>(vectors[i].size()) != embedder_.dimension())
             throw std::runtime_error("embedding has wrong dimension");
-        up.chunks.push_back(ChunkData{chunks[i].index, std::move(chunks[i].text), chunks[i].tokenCount,
-                                      std::move(vectors[i])});
+        up.chunks.push_back(
+            ChunkData{chunks[i].index, std::move(chunks[i].text), chunks[i].tokenCount, std::move(vectors[i])});
     }
     r.op = WriteOp{std::move(up)};
     std::lock_guard<std::mutex> lock(statsMutex);
@@ -101,8 +101,7 @@ IndexingPipeline::WorkResult IndexingPipeline::process(const FileTask& task, Pip
     return r;
 }
 
-void IndexingPipeline::workerLoop(TaskQueue& tasks, ResultQueue& results, PipelineStats& stats,
-                                  std::mutex& statsMutex)
+void IndexingPipeline::workerLoop(TaskQueue& tasks, ResultQueue& results, PipelineStats& stats, std::mutex& statsMutex)
 {
     while (auto task = tasks.pop())
     {
@@ -124,13 +123,14 @@ void IndexingPipeline::workerLoop(TaskQueue& tasks, ResultQueue& results, Pipeli
     }
 }
 
-void IndexingPipeline::writerLoop(ResultQueue& results, TaskQueue& tasks, PipelineStats& stats,
-                                  std::mutex& statsMutex, const std::function<void(long long)>& onBatchApplied)
+void IndexingPipeline::writerLoop(ResultQueue& results, TaskQueue& tasks, PipelineStats& stats, std::mutex& statsMutex,
+                                  const std::function<void(long long)>& onBatchApplied)
 {
     std::vector<WriteOp> batch;
     std::vector<std::string> batchPaths;
 
-    auto flush = [&]() {
+    auto flush = [&]()
+    {
         if (batch.empty()) return;
         const auto t0 = Clock::now();
         BatchResult applied = db_.applyBatch(batch);
@@ -234,7 +234,9 @@ void IndexingPipeline::writerLoop(ResultQueue& results, TaskQueue& tasks, Pipeli
         abort_.store(true);
         tasks.close();
         results.close();
-        while (results.pop()) {} // unblock workers waiting to push
+        while (results.pop())
+        {
+        } // unblock workers waiting to push
     }
 }
 
@@ -254,34 +256,38 @@ PipelineStats IndexingPipeline::run(const Producer& producer, const std::functio
     for (int i = 0; i < options_.workers; ++i)
         workers.emplace_back([&] { workerLoop(tasks, results, stats, statsMutex); });
 
-    std::thread producerThread([&] {
-        Sink sink;
-        sink.submit = [&](FileTask t) {
-            if (stop_.load() || abort_.load()) return false;
-            if (!tasks.push(std::move(t))) return false;
-            std::lock_guard<std::mutex> lock(statsMutex);
-            ++stats.queued;
-            return true;
-        };
-        sink.submitDelete = [&](std::string path) {
-            if (stop_.load() || abort_.load()) return false;
-            WorkResult r;
-            r.path = path;
-            r.op = WriteOp{DeleteOp{std::move(path)}};
-            return results.push(std::move(r)); // deletions skip the workers
-        };
-        try
+    std::thread producerThread(
+        [&]
         {
-            producer(sink);
-        }
-        catch (const std::exception& e)
-        {
-            LOG_ERROR("indexer", "producer failed: " << e.what());
-            std::lock_guard<std::mutex> lock(statsMutex);
-            stats.fatalError = std::string("producer: ") + e.what();
-        }
-        tasks.close(); // no more files: workers exit once the queue drains
-    });
+            Sink sink;
+            sink.submit = [&](FileTask t)
+            {
+                if (stop_.load() || abort_.load()) return false;
+                if (!tasks.push(std::move(t))) return false;
+                std::lock_guard<std::mutex> lock(statsMutex);
+                ++stats.queued;
+                return true;
+            };
+            sink.submitDelete = [&](std::string path)
+            {
+                if (stop_.load() || abort_.load()) return false;
+                WorkResult r;
+                r.path = path;
+                r.op = WriteOp{DeleteOp{std::move(path)}};
+                return results.push(std::move(r)); // deletions skip the workers
+            };
+            try
+            {
+                producer(sink);
+            }
+            catch (const std::exception& e)
+            {
+                LOG_ERROR("indexer", "producer failed: " << e.what());
+                std::lock_guard<std::mutex> lock(statsMutex);
+                stats.fatalError = std::string("producer: ") + e.what();
+            }
+            tasks.close(); // no more files: workers exit once the queue drains
+        });
 
     producerThread.join();
     for (auto& w : workers) w.join();

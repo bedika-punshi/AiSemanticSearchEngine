@@ -23,11 +23,13 @@ std::mutex& pdfiumMutex()
 void ensureInitialised()
 {
     static std::once_flag once;
-    std::call_once(once, [] {
-        FPDF_LIBRARY_CONFIG cfg{};
-        cfg.version = 2;
-        FPDF_InitLibraryWithConfig(&cfg);
-    });
+    std::call_once(once,
+                   []
+                   {
+                       FPDF_LIBRARY_CONFIG cfg{};
+                       cfg.version = 2;
+                       FPDF_InitLibraryWithConfig(&cfg);
+                   });
 }
 
 std::string metaText(FPDF_DOCUMENT doc, const char* tag)

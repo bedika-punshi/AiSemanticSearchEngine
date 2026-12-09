@@ -18,9 +18,24 @@ char32_t decodeOne(std::string_view s, std::size_t& i)
     int len = 0;
     char32_t cp = 0;
     char32_t min = 0;
-    if ((c0 & 0xE0) == 0xC0) { len = 2; cp = c0 & 0x1F; min = 0x80; }
-    else if ((c0 & 0xF0) == 0xE0) { len = 3; cp = c0 & 0x0F; min = 0x800; }
-    else if ((c0 & 0xF8) == 0xF0) { len = 4; cp = c0 & 0x07; min = 0x10000; }
+    if ((c0 & 0xE0) == 0xC0)
+    {
+        len = 2;
+        cp = c0 & 0x1F;
+        min = 0x80;
+    }
+    else if ((c0 & 0xF0) == 0xE0)
+    {
+        len = 3;
+        cp = c0 & 0x0F;
+        min = 0x800;
+    }
+    else if ((c0 & 0xF8) == 0xF0)
+    {
+        len = 4;
+        cp = c0 & 0x07;
+        min = 0x10000;
+    }
     else
     {
         ++i;

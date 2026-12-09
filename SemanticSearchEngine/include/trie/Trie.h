@@ -37,8 +37,8 @@ private:
     struct Node
     {
         std::unordered_map<unsigned char, std::unique_ptr<Node>> children;
-        int entry = -1;         // index into entries_ if a key ends here
-        std::vector<int> top;   // best entries in this subtree, best first
+        int entry = -1;       // index into entries_ if a key ends here
+        std::vector<int> top; // best entries in this subtree, best first
     };
     void buildNode(Node& n);
 

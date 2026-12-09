@@ -12,7 +12,7 @@ class Database;
 struct IndexLoadReport
 {
     bool rebuilt = false;
-    std::string reason;      // why a rebuild was needed (empty if loaded)
+    std::string reason; // why a rebuild was needed (empty if loaded)
     long long generation = 0;
     long long vectors = 0;
     double seconds = 0;

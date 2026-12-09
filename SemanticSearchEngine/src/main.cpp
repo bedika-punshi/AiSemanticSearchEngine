@@ -17,9 +17,9 @@
 #include <fstream>
 
 #include "api/ApiServer.h"
-#include "indexing/RecallBenchmark.h"
 #include "app/Application.h"
 #include "config/Config.h"
+#include "indexing/RecallBenchmark.h"
 #include "monitor/FileWatcher.h"
 #include "search/QueryParser.h"
 #include "util/Log.h"
@@ -53,12 +53,22 @@ void usage()
 void printReport(const IndexRunReport& r)
 {
     const PipelineStats& s = r.stats;
-    nlohmann::json j{{"scanned", r.scanned},       {"unchanged", r.unchanged},     {"inserted", s.inserted},
-                     {"updated", s.updated},       {"touched", s.touched},         {"deleted", s.deleted},
-                     {"duplicates", s.duplicates}, {"failed", s.failed},           {"chunksAdded", s.chunksAdded},
-                     {"chunksRemoved", s.chunksRemoved}, {"seconds", s.seconds},   {"generation", s.generation},
-                     {"workerParseSeconds", s.workerParseSeconds}, {"workerEmbedSeconds", s.workerEmbedSeconds},
-                     {"writerDbSeconds", s.writerDbSeconds},       {"writerIndexSeconds", s.writerIndexSeconds},
+    nlohmann::json j{{"scanned", r.scanned},
+                     {"unchanged", r.unchanged},
+                     {"inserted", s.inserted},
+                     {"updated", s.updated},
+                     {"touched", s.touched},
+                     {"deleted", s.deleted},
+                     {"duplicates", s.duplicates},
+                     {"failed", s.failed},
+                     {"chunksAdded", s.chunksAdded},
+                     {"chunksRemoved", s.chunksRemoved},
+                     {"seconds", s.seconds},
+                     {"generation", s.generation},
+                     {"workerParseSeconds", s.workerParseSeconds},
+                     {"workerEmbedSeconds", s.workerEmbedSeconds},
+                     {"writerDbSeconds", s.writerDbSeconds},
+                     {"writerIndexSeconds", s.writerIndexSeconds},
                      {"error", r.error}};
     std::cout << j.dump(2) << std::endl;
 }
@@ -130,12 +140,18 @@ int recall(Application& app, const std::vector<std::string>& args)
     size_t limit = 0;
     for (size_t i = 0; i + 1 < args.size(); i += 2)
     {
-        if (args[i] == "--queries") queriesPath = args[i + 1];
-        else if (args[i] == "--field") field = args[i + 1];
-        else if (args[i] == "--k") k = std::stoi(args[i + 1]);
-        else if (args[i] == "--limit") limit = static_cast<size_t>(std::stoul(args[i + 1]));
-        else if (args[i] == "--out") outPath = args[i + 1];
-        else throw std::invalid_argument("unknown option " + args[i]);
+        if (args[i] == "--queries")
+            queriesPath = args[i + 1];
+        else if (args[i] == "--field")
+            field = args[i + 1];
+        else if (args[i] == "--k")
+            k = std::stoi(args[i + 1]);
+        else if (args[i] == "--limit")
+            limit = static_cast<size_t>(std::stoul(args[i + 1]));
+        else if (args[i] == "--out")
+            outPath = args[i + 1];
+        else
+            throw std::invalid_argument("unknown option " + args[i]);
     }
     std::ifstream in(queriesPath);
     if (!in) throw std::runtime_error("cannot read " + queriesPath + " (run scripts/fetch_eval_corpus.py)");
@@ -147,10 +163,17 @@ int recall(Application& app, const std::vector<std::string>& args)
     const auto points = measureRecall(app.db(), app.vectorIndexOptions(), vectors, k, RecallSweep{});
     nlohmann::json out = nlohmann::json::array();
     for (const auto& p : points)
-        out.push_back({{"index", p.index},     {"params", p.params},     {"k", p.k},
-                       {"recall", p.recall},   {"meanMs", p.meanMs},     {"p50Ms", p.p50Ms},
-                       {"p99Ms", p.p99Ms},     {"buildSeconds", p.buildSeconds},
-                       {"vectors", p.vectors}, {"queries", p.queries},   {"queryField", field}});
+        out.push_back({{"index", p.index},
+                       {"params", p.params},
+                       {"k", p.k},
+                       {"recall", p.recall},
+                       {"meanMs", p.meanMs},
+                       {"p50Ms", p.p50Ms},
+                       {"p99Ms", p.p99Ms},
+                       {"buildSeconds", p.buildSeconds},
+                       {"vectors", p.vectors},
+                       {"queries", p.queries},
+                       {"queryField", field}});
     std::cout << out.dump(2) << std::endl;
     if (!outPath.empty()) std::ofstream(outPath) << out.dump(2) << "\n";
     return 0;
@@ -168,8 +191,8 @@ int main(int argc, char* argv[])
             usage();
             return 0;
         }
-        static const std::vector<std::string> commands = {"serve", "index", "rebuild-index", "migrate", "search",
-                                                          "recall", "config"};
+        static const std::vector<std::string> commands = {"serve",  "index",  "rebuild-index", "migrate",
+                                                          "search", "recall", "config"};
         if (std::find(commands.begin(), commands.end(), args[0]) != commands.end())
         {
             command = args[0];
@@ -198,7 +221,8 @@ int main(int argc, char* argv[])
         if (command == "migrate")
         {
             auto db = Database::fromConfig(config);
-            for (const auto& m : db->migrate(config.resolve(config.migrationsDir))) std::cout << "applied " << m << "\n";
+            for (const auto& m : db->migrate(config.resolve(config.migrationsDir)))
+                std::cout << "applied " << m << "\n";
             std::cout << "schema up to date" << std::endl;
             return 0;
         }

@@ -1,15 +1,13 @@
 #include "search/QueryParser.h"
-#include <sstream>
 #include <algorithm>
 #include <cctype>
+#include <sstream>
 #include <vector>
 
 // Helper to convert a string to lowercase
 static std::string toLower(std::string s)
 {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
-        return std::tolower(c);
-    });
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
     return s;
 }
 

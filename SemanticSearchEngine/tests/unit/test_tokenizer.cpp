@@ -12,7 +12,8 @@ const std::string kVocab = std::string(SSE_SOURCE_DIR) + "/models/vocab.txt";
 
 const Tokenizer& tokenizer()
 {
-    static Tokenizer t = [] {
+    static Tokenizer t = []
+    {
         Tokenizer tk;
         if (!tk.loadVocab(kVocab)) throw std::runtime_error("cannot load " + kVocab);
         return tk;
@@ -45,8 +46,10 @@ std::string printable(const std::string& s)
     std::string out;
     for (unsigned char c : s.substr(0, 80))
     {
-        if (c < 0x20) out += "\\x" + std::to_string(c);
-        else out.push_back(static_cast<char>(c));
+        if (c < 0x20)
+            out += "\\x" + std::to_string(c);
+        else
+            out.push_back(static_cast<char>(c));
     }
     return out;
 }
@@ -64,8 +67,8 @@ TEST(TokenizerGolden, MatchesHuggingFaceOnAllCases)
         if (enc.inputIds != c.ids)
         {
             ++mismatches;
-            ADD_FAILURE() << "mismatch for: \"" << printable(c.text) << "\" (" << enc.inputIds.size()
-                          << " vs " << c.ids.size() << " ids)";
+            ADD_FAILURE() << "mismatch for: \"" << printable(c.text) << "\" (" << enc.inputIds.size() << " vs "
+                          << c.ids.size() << " ids)";
         }
     }
     EXPECT_EQ(mismatches, 0) << "out of " << cases.size();
@@ -105,10 +108,12 @@ TEST(Tokenizer, ConcurrentUseGivesIdenticalResults)
     std::atomic<int> failures{0};
     for (int t = 0; t < 8; ++t)
     {
-        threads.emplace_back([&] {
-            for (int i = 0; i < 200; ++i)
-                if (tokenizer().tokenizeToIds(text) != expected) ++failures;
-        });
+        threads.emplace_back(
+            [&]
+            {
+                for (int i = 0; i < 200; ++i)
+                    if (tokenizer().tokenizeToIds(text) != expected) ++failures;
+            });
     }
     for (auto& th : threads) th.join();
     EXPECT_EQ(failures.load(), 0);

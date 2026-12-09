@@ -50,7 +50,8 @@ public:
     unsigned long long runCalls() const { return runCalls_.load(); }
 
 private:
-    void runBatch(const std::vector<const Tokenizer::Encoding*>& batch, std::vector<std::vector<float>*>& outputs) const;
+    void runBatch(const std::vector<const Tokenizer::Encoding*>& batch,
+                  std::vector<std::vector<float>*>& outputs) const;
 
     std::unique_ptr<Ort::Env> env_;
     std::unique_ptr<Ort::Session> session_;

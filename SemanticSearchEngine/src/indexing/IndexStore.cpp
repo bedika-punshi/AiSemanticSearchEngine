@@ -13,11 +13,13 @@ std::unique_ptr<VectorIndex> rebuildFromDatabase(Database& db, const VectorIndex
     ids.reserve(static_cast<size_t>(expected));
     docs.reserve(static_cast<size_t>(expected));
     vectors.reserve(static_cast<size_t>(expected) * static_cast<size_t>(options.dimension));
-    db.forEachEmbedding(options.dimension, [&](long long id, long long doc, const float* v) {
-        ids.push_back(id);
-        docs.push_back(doc);
-        vectors.insert(vectors.end(), v, v + options.dimension);
-    });
+    db.forEachEmbedding(options.dimension,
+                        [&](long long id, long long doc, const float* v)
+                        {
+                            ids.push_back(id);
+                            docs.push_back(doc);
+                            vectors.insert(vectors.end(), v, v + options.dimension);
+                        });
     auto index = std::make_unique<VectorIndex>(options);
     index->build(ids, docs, vectors);
     return index;

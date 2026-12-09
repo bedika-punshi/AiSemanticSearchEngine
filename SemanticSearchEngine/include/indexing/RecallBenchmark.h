@@ -14,7 +14,7 @@ struct RecallPoint
     std::string index;  // "flat", "hnsw", "ivf"
     std::string params; // e.g. "M=32 efSearch=64"
     int k = 10;
-    double recall = 0;  // mean over queries of |ANN top-k ∩ exact top-k| / |exact top-k|
+    double recall = 0;                       // mean over queries of |ANN top-k ∩ exact top-k| / |exact top-k|
     double meanMs = 0, p50Ms = 0, p99Ms = 0; // single-threaded search latency
     double buildSeconds = 0;
     long long vectors = 0;
@@ -28,5 +28,4 @@ struct RecallSweep
 };
 
 std::vector<RecallPoint> measureRecall(Database& db, const VectorIndexOptions& base,
-                                       const std::vector<std::vector<float>>& queries, int k,
-                                       const RecallSweep& sweep);
+                                       const std::vector<std::vector<float>>& queries, int k, const RecallSweep& sweep);

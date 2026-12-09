@@ -215,7 +215,8 @@ Pool::~Pool() = default;
 std::unique_ptr<Connection> Pool::connect()
 {
     std::vector<const char*> keys, values;
-    auto add = [&](const char* k, const std::string& v) {
+    auto add = [&](const char* k, const std::string& v)
+    {
         if (!v.empty())
         {
             keys.push_back(k);
@@ -245,7 +246,8 @@ std::unique_ptr<Connection> Pool::connect()
     // instead of libpq's default of printing to stderr.
     PQsetNoticeProcessor(
         c,
-        [](void*, const char* message) {
+        [](void*, const char* message)
+        {
             std::string m(message);
             while (!m.empty() && m.back() == '\n') m.pop_back();
             LOG_DEBUG("db", m);

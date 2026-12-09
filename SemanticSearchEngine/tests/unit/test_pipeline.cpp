@@ -65,17 +65,21 @@ TEST(BoundedQueue, ManyProducersManyConsumers)
     std::atomic<int> count{0};
     std::vector<std::thread> consumers, producers;
     for (int c = 0; c < kConsumers; ++c)
-        consumers.emplace_back([&] {
-            while (auto v = q.pop())
+        consumers.emplace_back(
+            [&]
             {
-                sum += *v;
-                ++count;
-            }
-        });
+                while (auto v = q.pop())
+                {
+                    sum += *v;
+                    ++count;
+                }
+            });
     for (int p = 0; p < kProducers; ++p)
-        producers.emplace_back([&, p] {
-            for (int i = 0; i < kPerProducer; ++i) q.push(p * kPerProducer + i);
-        });
+        producers.emplace_back(
+            [&, p]
+            {
+                for (int i = 0; i < kPerProducer; ++i) q.push(p * kPerProducer + i);
+            });
     for (auto& t : producers) t.join();
     q.close();
     for (auto& t : consumers) t.join();
@@ -129,24 +133,26 @@ protected:
         po.dbBatchSize = 3;
         IndexingPipeline local(db, *index, embedder, parser, chunker, po);
         IndexingPipeline& p = external ? *external : local;
-        return p.run([&](const IndexingPipeline::Sink& sink) {
-            std::set<std::string> seen;
-            for (const auto& e : fs::recursive_directory_iterator(root))
+        return p.run(
+            [&](const IndexingPipeline::Sink& sink)
             {
-                if (!e.is_regular_file()) continue;
-                const std::string path = e.path().string();
-                seen.insert(path);
-                FileTask t{path, static_cast<long long>(e.file_size()), mtimeNs(e.path()), std::nullopt};
-                if (auto it = known.find(path); it != known.end())
+                std::set<std::string> seen;
+                for (const auto& e : fs::recursive_directory_iterator(root))
                 {
-                    if (it->second.size == t.size && it->second.mtimeNs == t.mtimeNs) continue;
-                    t.previous = it->second;
+                    if (!e.is_regular_file()) continue;
+                    const std::string path = e.path().string();
+                    seen.insert(path);
+                    FileTask t{path, static_cast<long long>(e.file_size()), mtimeNs(e.path()), std::nullopt};
+                    if (auto it = known.find(path); it != known.end())
+                    {
+                        if (it->second.size == t.size && it->second.mtimeNs == t.mtimeNs) continue;
+                        t.previous = it->second;
+                    }
+                    if (!sink.submit(std::move(t))) return;
                 }
-                if (!sink.submit(std::move(t))) return;
-            }
-            for (const auto& [path, st] : known)
-                if (!seen.count(path) && !sink.submitDelete(path)) return;
-        });
+                for (const auto& [path, st] : known)
+                    if (!seen.count(path) && !sink.submitDelete(path)) return;
+            });
     }
 
     // FAISS ids must be exactly the chunk ids in PostgreSQL.
@@ -178,7 +184,8 @@ std::string longText(const std::string& topic, int sentences)
 
 TEST_F(PipelineTest, IndexesNewFilesWithMultipleWorkers)
 {
-    for (int i = 0; i < 12; ++i) write("notes/doc" + std::to_string(i) + ".txt", longText("topic " + std::to_string(i), 12));
+    for (int i = 0; i < 12; ++i)
+        write("notes/doc" + std::to_string(i) + ".txt", longText("topic " + std::to_string(i), 12));
     write("readme.md", "# Title here\n\nSome markdown body text.");
     const PipelineStats s = runScan(4);
     EXPECT_TRUE(s.fatalError.empty()) << s.fatalError;
@@ -286,16 +293,18 @@ TEST_F(PipelineTest, StopShutsDownCleanly)
     po.dbBatchSize = 2;
     IndexingPipeline p(db, *index, embedder, parser, chunker, po);
     std::atomic<int> submitted{0};
-    const PipelineStats s = p.run([&](const IndexingPipeline::Sink& sink) {
-        // An endless producer: only stop() can end it.
-        for (int i = 0;; ++i)
+    const PipelineStats s = p.run(
+        [&](const IndexingPipeline::Sink& sink)
         {
-            const std::string path = (root / ("notes/gen" + std::to_string(i) + ".txt")).string();
-            std::ofstream(path) << "Generated document number " << i << " about stopping.";
-            if (!sink.submit(FileTask{path, 10, i, std::nullopt})) return;
-            if (++submitted == 6) p.stop();
-        }
-    });
+            // An endless producer: only stop() can end it.
+            for (int i = 0;; ++i)
+            {
+                const std::string path = (root / ("notes/gen" + std::to_string(i) + ".txt")).string();
+                std::ofstream(path) << "Generated document number " << i << " about stopping.";
+                if (!sink.submit(FileTask{path, 10, i, std::nullopt})) return;
+                if (++submitted == 6) p.stop();
+            }
+        });
     EXPECT_TRUE(s.cancelled);
     EXPECT_EQ(submitted.load(), 6);
     EXPECT_EQ(s.inserted, 6); // everything already queued was committed

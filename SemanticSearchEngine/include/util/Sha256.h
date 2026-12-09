@@ -17,8 +17,8 @@ public:
     Hasher(const Hasher&) = delete;
     Hasher& operator=(const Hasher&) = delete;
     void update(std::string_view data);
-    std::string finalHex();          // hex digest
-    std::string finalRaw();          // 32 raw bytes
+    std::string finalHex(); // hex digest
+    std::string finalRaw(); // 32 raw bytes
 private:
     void* ctx_;
 };

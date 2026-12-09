@@ -54,7 +54,8 @@ TEST(Autocomplete, BuildsFromTitlesAndChunkTermsAndRebuildsWhenStale)
     REQUIRE_DB();
     TestDb::instance().truncateAll();
     Database& db = TestDb::instance().db();
-    auto insert = [&](const std::string& path, const std::string& title, const std::string& text) {
+    auto insert = [&](const std::string& path, const std::string& title, const std::string& text)
+    {
         UpsertOp op;
         op.path = path;
         op.size = 1;
@@ -89,13 +90,15 @@ TEST(Autocomplete, ConcurrentReadersDuringRebuilds)
     std::atomic<long long> served{0};
     std::vector<std::thread> readers;
     for (int i = 0; i < 4; ++i)
-        readers.emplace_back([&] {
-            while (!stop)
+        readers.emplace_back(
+            [&]
             {
-                ac.suggest("k", 5);
-                ++served;
-            }
-        });
+                while (!stop)
+                {
+                    ac.suggest("k", 5);
+                    ++served;
+                }
+            });
     for (int i = 0; i < 20; ++i)
     {
         ac.markStale();
@@ -132,7 +135,8 @@ TEST(Metrics, RecordsPerRouteWithSlidingWindow)
     EXPECT_DOUBLE_EQ(s[0].p99, 100);
     EXPECT_EQ(s[0].byStatus.at(200), 6u);
     const std::string prom = m.prometheus({{"sse_vectors", 3}});
-    EXPECT_NE(prom.find("sse_http_request_duration_ms{route=\"GET /search\",quantile=\"0.95\"} 100"), std::string::npos);
+    EXPECT_NE(prom.find("sse_http_request_duration_ms{route=\"GET /search\",quantile=\"0.95\"} 100"),
+              std::string::npos);
     EXPECT_NE(prom.find("sse_http_requests_total{route=\"GET /search\",status=\"503\"} 1"), std::string::npos);
     EXPECT_NE(prom.find("sse_vectors 3"), std::string::npos);
 }

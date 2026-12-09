@@ -90,7 +90,8 @@ void EmbeddingGenerator::runBatch(const std::vector<const Tokenizer::Encoding*>&
     names.push_back("attention_mask");
     if (hasTokenTypeIds_)
     {
-        inputs.push_back(Ort::Value::CreateTensor<int64_t>(mem, types.data(), types.size(), shape.data(), shape.size()));
+        inputs.push_back(
+            Ort::Value::CreateTensor<int64_t>(mem, types.data(), types.size(), shape.data(), shape.size()));
         names.push_back("token_type_ids");
     }
     const char* outName = outputName_.c_str();
@@ -147,9 +148,8 @@ std::vector<std::vector<float>> EmbeddingGenerator::embedBatch(const std::vector
     // Sort by length so each batch needs little padding.
     std::vector<size_t> order(texts.size());
     std::iota(order.begin(), order.end(), 0);
-    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-        return encodings[a].inputIds.size() < encodings[b].inputIds.size();
-    });
+    std::stable_sort(order.begin(), order.end(),
+                     [&](size_t a, size_t b) { return encodings[a].inputIds.size() < encodings[b].inputIds.size(); });
 
     for (size_t start = 0; start < order.size(); start += options_.batchSize)
     {

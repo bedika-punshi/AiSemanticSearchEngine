@@ -7,9 +7,9 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
-#include <numeric>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <numeric>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -44,19 +44,29 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; ++i)
     {
         const std::string a = argv[i];
-        auto next = [&]() -> std::string {
+        auto next = [&]() -> std::string
+        {
             if (i + 1 >= argc) throw std::invalid_argument("missing value for " + a);
             return argv[++i];
         };
-        if (a == "--model") model = next();
-        else if (a == "--vocab") vocab = next();
-        else if (a == "--texts") textsPath = next();
-        else if (a == "--batch-sizes") batchSizes = parseList(next());
-        else if (a == "--intra") intra = std::stoi(next());
-        else if (a == "--limit") limit = std::stoi(next());
-        else if (a == "--repeat") repeat = std::stoi(next());
-        else if (a == "--query-latency") queryLatency = true;
-        else if (a == "--pad-to-max") padToMax = true;
+        if (a == "--model")
+            model = next();
+        else if (a == "--vocab")
+            vocab = next();
+        else if (a == "--texts")
+            textsPath = next();
+        else if (a == "--batch-sizes")
+            batchSizes = parseList(next());
+        else if (a == "--intra")
+            intra = std::stoi(next());
+        else if (a == "--limit")
+            limit = std::stoi(next());
+        else if (a == "--repeat")
+            repeat = std::stoi(next());
+        else if (a == "--query-latency")
+            queryLatency = true;
+        else if (a == "--pad-to-max")
+            padToMax = true;
         else
         {
             std::cerr << "unknown argument " << a << "\n";
@@ -101,7 +111,8 @@ int main(int argc, char** argv)
                 {
                     const auto t0 = std::chrono::steady_clock::now();
                     gen.embed(t);
-                    ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+                    ms.push_back(
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
                 }
             r["mode"] = "single_query";
             r["p50_ms"] = percentile(ms, 0.50);

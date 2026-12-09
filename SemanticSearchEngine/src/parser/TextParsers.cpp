@@ -3,8 +3,8 @@
 #include <string_view>
 #include <unordered_set>
 
-#include "parser/Parsers.h"
 #include "parser/ParserRegistry.h"
+#include "parser/Parsers.h"
 #include "util/Text.h"
 #include "util/Utf8.h"
 
@@ -21,8 +21,10 @@ std::string decodeLegacy(std::string_view s)
     out.reserve(s.size() + s.size() / 4);
     for (unsigned char c : s)
     {
-        if (c >= 0x80 && c <= 0x9F) utf8::append(out, cp1252[c - 0x80]);
-        else utf8::append(out, c);
+        if (c >= 0x80 && c <= 0x9F)
+            utf8::append(out, cp1252[c - 0x80]);
+        else
+            utf8::append(out, c);
     }
     return out;
 }
@@ -52,11 +54,11 @@ bool isWordChar(unsigned char c) { return std::isalnum(c) || c >= 0x80; }
 const std::unordered_set<std::string>& blockTags()
 {
     static const std::unordered_set<std::string> tags = {
-        "p",       "div",     "br",     "li",       "ul",     "ol",      "h1",     "h2",     "h3",
-        "h4",      "h5",      "h6",     "tr",       "table",  "section", "article", "header", "footer",
-        "blockquote", "pre",  "hr",     "dt",       "dd",     "dl",      "nav",    "aside",  "main",
-        "figure",  "figcaption", "form", "address", "body",   "html",    "caption", "thead",  "tbody",
-        "tfoot",   "details", "summary", "fieldset", "legend", "option",  "title"};
+        "p",          "div",        "br",      "li",       "ul",     "ol",      "h1",      "h2",     "h3",
+        "h4",         "h5",         "h6",      "tr",       "table",  "section", "article", "header", "footer",
+        "blockquote", "pre",        "hr",      "dt",       "dd",     "dl",      "nav",     "aside",  "main",
+        "figure",     "figcaption", "form",    "address",  "body",   "html",    "caption", "thead",  "tbody",
+        "tfoot",      "details",    "summary", "fieldset", "legend", "option",  "title"};
     return tags;
 }
 
@@ -344,8 +346,10 @@ bool isHorizontalRule(const std::string& t)
     int count = 0;
     for (char ch : t)
     {
-        if (ch == c) ++count;
-        else if (ch != ' ') return false;
+        if (ch == c)
+            ++count;
+        else if (ch != ' ')
+            return false;
     }
     return count >= 3;
 }
@@ -440,8 +444,10 @@ ParsedContent MarkdownParser::parse(const std::string& bytes, const std::string&
                     std::string val = text::trim(lines[m].substr(colon + 1));
                     if (val.size() >= 2 && (val.front() == '"' || val.front() == '\'') && val.back() == val.front())
                         val = val.substr(1, val.size() - 2);
-                    if (key == "title") pc.title = val;
-                    else if (key == "author") pc.author = val;
+                    if (key == "title")
+                        pc.title = val;
+                    else if (key == "author")
+                        pc.author = val;
                 }
                 i = k + 1;
                 break;
@@ -635,27 +641,28 @@ ParsedContent CsvParser::parse(const std::string& bytes, const std::string& file
         row.push_back(text::trim(field));
         rows.push_back(std::move(row));
     }
-    rows.erase(std::remove_if(rows.begin(), rows.end(),
-                              [](const std::vector<std::string>& r) {
-                                  return std::all_of(r.begin(), r.end(), [](const std::string& f) { return f.empty(); });
-                              }),
-               rows.end());
+    rows.erase(
+        std::remove_if(rows.begin(), rows.end(), [](const std::vector<std::string>& r)
+                       { return std::all_of(r.begin(), r.end(), [](const std::string& f) { return f.empty(); }); }),
+        rows.end());
     if (rows.empty()) throw ParseError("CSV contains no rows");
 
     // Header heuristic: first row non-empty, non-numeric cells, and more rows follow.
-    auto isNumeric = [](const std::string& f) {
+    auto isNumeric = [](const std::string& f)
+    {
         if (f.empty()) return false;
         bool digit = false;
         for (char c : f)
         {
-            if (std::isdigit(static_cast<unsigned char>(c))) digit = true;
-            else if (c != '.' && c != '-' && c != '+' && c != ',' && c != 'e' && c != 'E') return false;
+            if (std::isdigit(static_cast<unsigned char>(c)))
+                digit = true;
+            else if (c != '.' && c != '-' && c != '+' && c != ',' && c != 'e' && c != 'E')
+                return false;
         }
         return digit;
     };
-    const bool hasHeader = rows.size() > 1 && std::all_of(rows[0].begin(), rows[0].end(), [&](const std::string& f) {
-                               return !f.empty() && !isNumeric(f);
-                           });
+    const bool hasHeader = rows.size() > 1 && std::all_of(rows[0].begin(), rows[0].end(), [&](const std::string& f)
+                                                          { return !f.empty() && !isNumeric(f); });
 
     std::string out;
     std::vector<std::string> header;
@@ -676,8 +683,10 @@ ParsedContent CsvParser::parse(const std::string& bytes, const std::string& file
             const std::string& v = rows[r][k];
             if (v.empty()) continue;
             if (!line.empty()) line += "; ";
-            if (hasHeader && k < header.size()) line += header[k] + ": " + v;
-            else line += v;
+            if (hasHeader && k < header.size())
+                line += header[k] + ": " + v;
+            else
+                line += v;
         }
         if (!line.empty()) out += line + ".\n";
     }
@@ -700,8 +709,8 @@ ParsedContent HtmlParser::parse(const std::string& bytes, const std::string& fil
 // ====================================================================== Source code
 std::vector<std::string> SourceCodeParser::extensions() const
 {
-    return {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".py", ".java",
-            ".js", ".jsx", ".mjs", ".ts", ".tsx", ".go", ".rs", ".cs", ".rb", ".sh"};
+    return {".c",  ".cc",  ".cpp", ".cxx", ".h",   ".hh", ".hpp", ".hxx", ".py", ".java",
+            ".js", ".jsx", ".mjs", ".ts",  ".tsx", ".go", ".rs",  ".cs",  ".rb", ".sh"};
 }
 
 std::string SourceCodeParser::languageFor(const std::string& ext)

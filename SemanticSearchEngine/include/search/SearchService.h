@@ -11,7 +11,12 @@
 class IEmbedder;
 class VectorIndex;
 
-enum class SearchMode { Hybrid, Semantic, Keyword };
+enum class SearchMode
+{
+    Hybrid,
+    Semantic,
+    Keyword
+};
 SearchMode parseSearchMode(const std::string& s); // throws std::invalid_argument
 const char* toString(SearchMode m);
 
@@ -123,8 +128,8 @@ private:
 };
 
 template <typename DocOf>
-std::vector<SearchService::DocScore> SearchService::aggregateByDocument(
-    const std::vector<std::pair<long long, float>>& chunkHits, DocOf&& docOf)
+std::vector<SearchService::DocScore>
+SearchService::aggregateByDocument(const std::vector<std::pair<long long, float>>& chunkHits, DocOf&& docOf)
 {
     std::unordered_map<long long, DocScore> best;
     for (const auto& [chunkId, score] : chunkHits)
@@ -137,8 +142,7 @@ std::vector<SearchService::DocScore> SearchService::aggregateByDocument(
     std::vector<DocScore> out;
     out.reserve(best.size());
     for (auto& [doc, s] : best) out.push_back(s);
-    std::sort(out.begin(), out.end(), [](const DocScore& a, const DocScore& b) {
-        return a.score != b.score ? a.score > b.score : a.documentId < b.documentId;
-    });
+    std::sort(out.begin(), out.end(), [](const DocScore& a, const DocScore& b)
+              { return a.score != b.score ? a.score > b.score : a.documentId < b.documentId; });
     return out;
 }

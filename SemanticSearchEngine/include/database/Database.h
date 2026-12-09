@@ -102,10 +102,18 @@ using WriteOp = std::variant<UpsertOp, TouchOp, DeleteOp>;
 
 struct OpResult
 {
-    enum class Outcome { Inserted, Updated, Touched, Deleted, Duplicate, Missing };
+    enum class Outcome
+    {
+        Inserted,
+        Updated,
+        Touched,
+        Deleted,
+        Duplicate,
+        Missing
+    };
     Outcome outcome = Outcome::Missing;
     long long documentId = 0;
-    std::string duplicateOf;               // for Duplicate
+    std::string duplicateOf;                // for Duplicate
     std::vector<long long> removedChunkIds; // vectors to remove from the index
     std::vector<long long> newChunkIds;     // same order as UpsertOp::chunks
 };

@@ -51,7 +51,8 @@ DocumentMeta resolveMetadata(const std::string& path, const std::string& root, c
         {
             throw std::runtime_error("invalid metadata sidecar " + sidecar + ": " + e.what());
         }
-        auto str = [&j](const char* key, std::string& out) {
+        auto str = [&j](const char* key, std::string& out)
+        {
             if (j.contains(key) && j[key].is_string() && !text::trim(j[key].get<std::string>()).empty())
                 out = text::trim(j[key].get<std::string>());
         };

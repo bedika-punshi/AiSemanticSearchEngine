@@ -208,13 +208,15 @@ TEST(VectorIndex, SearchesRunConcurrentlyWithWrites)
     std::atomic<long> searches{0};
     std::vector<std::thread> readers;
     for (int t = 0; t < 4; ++t)
-        readers.emplace_back([&] {
-            while (!stop)
+        readers.emplace_back(
+            [&]
             {
-                auto h = index.search(&base[0], 5);
-                if (!h.empty()) ++searches;
-            }
-        });
+                while (!stop)
+                {
+                    auto h = index.search(&base[0], 5);
+                    if (!h.empty()) ++searches;
+                }
+            });
     for (int round = 0; round < 50; ++round)
     {
         const auto v = randomUnitVectors(5, 1000 + round);

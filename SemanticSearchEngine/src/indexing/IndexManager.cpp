@@ -69,8 +69,7 @@ IndexRunReport IndexManager::run(const RunInput& input)
         {
             ScanResult scan = scanDirectory(options_.documentsRoot, registry_, options_.excludeDirs);
             for (const auto& e : scan.errors) LOG_WARN("indexer", "scan: " << e);
-            if (!scan.errors.empty())
-                LOG_WARN("indexer", "scan had errors: not removing missing files this run");
+            if (!scan.errors.empty()) LOG_WARN("indexer", "scan had errors: not removing missing files this run");
             plan = planIncremental(scan.files, known, db_.loadExcludedPaths(), input.full, scan.errors.empty());
             report.scanned = static_cast<long long>(scan.files.size());
             report.unsupported = scan.unsupported;
@@ -127,7 +126,8 @@ IndexRunReport IndexManager::run(const RunInput& input)
         if (!plan.deletions.empty())
         {
             report.stats = pipeline.run(
-                [&](const IndexingPipeline::Sink& sink) {
+                [&](const IndexingPipeline::Sink& sink)
+                {
                     for (auto& d : plan.deletions)
                         if (!sink.submitDelete(d)) return;
                 },
@@ -142,7 +142,8 @@ IndexRunReport IndexManager::run(const RunInput& input)
         if (!plan.tasks.empty() && report.stats.fatalError.empty() && !report.stats.cancelled && !stopRequested)
         {
             report.stats.merge(pipeline.run(
-                [&](const IndexingPipeline::Sink& sink) {
+                [&](const IndexingPipeline::Sink& sink)
+                {
                     for (auto& t : plan.tasks)
                         if (!sink.submit(std::move(t))) return;
                 },

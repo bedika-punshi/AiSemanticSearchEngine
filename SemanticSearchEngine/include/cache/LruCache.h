@@ -11,15 +11,18 @@
 struct CacheStats
 {
     std::uint64_t hits = 0;
-    std::uint64_t misses = 0;     // includes expired entries
+    std::uint64_t misses = 0; // includes expired entries
     std::uint64_t expired = 0;
-    std::uint64_t evictions = 0;  // dropped because the cache was full
+    std::uint64_t evictions = 0; // dropped because the cache was full
     std::uint64_t invalidations = 0;
     std::uint64_t staleRejected = 0; // put() of a value computed before an invalidation
     std::size_t size = 0;
     std::size_t capacity = 0;
 
-    double hitRate() const { return hits + misses ? static_cast<double>(hits) / static_cast<double>(hits + misses) : 0.0; }
+    double hitRate() const
+    {
+        return hits + misses ? static_cast<double>(hits) / static_cast<double>(hits + misses) : 0.0;
+    }
 };
 
 // Thread-safe least-recently-used cache with a per-entry time-to-live.

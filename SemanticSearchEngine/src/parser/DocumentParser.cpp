@@ -20,8 +20,8 @@ std::string DocumentParser::readFile(const std::string& filePath) const
     const auto size = fs::file_size(filePath, ec);
     if (ec) throw ParseError("cannot stat file: " + ec.message());
     if (static_cast<long long>(size) > maxFileBytes_)
-        throw ParseError("file too large (" + std::to_string(size) + " bytes > limit " +
-                         std::to_string(maxFileBytes_) + ")");
+        throw ParseError("file too large (" + std::to_string(size) + " bytes > limit " + std::to_string(maxFileBytes_) +
+                         ")");
     std::ifstream in(filePath, std::ios::binary);
     if (!in) throw ParseError("cannot open file for reading");
     std::string bytes(static_cast<std::size_t>(size), '\0');

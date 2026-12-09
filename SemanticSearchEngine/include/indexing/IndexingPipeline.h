@@ -26,8 +26,8 @@ struct FileTask
 
 struct PipelineOptions
 {
-    std::string documentsRoot;  // for category-from-directory metadata
-    int workers = 4;            // parse/chunk/embed threads
+    std::string documentsRoot; // for category-from-directory metadata
+    int workers = 4;           // parse/chunk/embed threads
     std::size_t queueCapacity = 64;
     std::size_t dbBatchSize = 64; // documents per writer transaction
 };
@@ -37,7 +37,7 @@ struct PipelineStats
     long long queued = 0;
     long long inserted = 0;
     long long updated = 0;
-    long long touched = 0;   // content unchanged (same SHA-256), metadata refreshed
+    long long touched = 0; // content unchanged (same SHA-256), metadata refreshed
     long long deleted = 0;
     long long duplicates = 0;
     long long failed = 0;
@@ -51,8 +51,8 @@ struct PipelineStats
     double writerDbSeconds = 0;
     double writerIndexSeconds = 0;
     std::vector<std::pair<std::string, std::string>> failures; // path, reason
-    std::vector<std::string> duplicatePaths; // skipped: same bytes as an indexed file
-    std::string fatalError; // non-empty if the run was aborted
+    std::vector<std::string> duplicatePaths;                   // skipped: same bytes as an indexed file
+    std::string fatalError;                                    // non-empty if the run was aborted
     bool cancelled = false;
 
     bool changedIndex() const { return inserted + updated + deleted > 0 || chunksRemoved > 0; }
@@ -120,7 +120,12 @@ private:
     // What a worker hands to the writer.
     struct WorkResult
     {
-        enum class Kind { Write, Failed, Duplicate };
+        enum class Kind
+        {
+            Write,
+            Failed,
+            Duplicate
+        };
         Kind kind = Kind::Write;
         std::string path;
         std::string detail; // failure reason or duplicate-of path

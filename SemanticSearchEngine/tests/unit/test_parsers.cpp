@@ -129,11 +129,10 @@ TEST(MarkdownParser, TitleFromFirstH1WithoutFrontMatter)
 TEST(CsvParser, ConvertsRowsToReadableText)
 {
     const auto pc = parseFixture("sample.csv");
-    EXPECT_EQ(pc.text,
-              "Columns: name, city, notes.\n\n"
-              "name: Alice; city: Paris; notes: Likes \"quoted\" text, and commas.\n"
-              "name: Bob; city: Berlin; notes: Multi\nline note.\n"
-              "name: Carol; city: Tokyo.");
+    EXPECT_EQ(pc.text, "Columns: name, city, notes.\n\n"
+                       "name: Alice; city: Paris; notes: Likes \"quoted\" text, and commas.\n"
+                       "name: Bob; city: Berlin; notes: Multi\nline note.\n"
+                       "name: Carol; city: Tokyo.");
 }
 
 TEST(CsvParser, DetectsSemicolonDelimiter)
@@ -163,7 +162,8 @@ TEST(HtmlParser, StripsTagsScriptsStylesAndDecodesEntities)
     EXPECT_EQ(pc.title, "Caf\xC3\xA9 & Bistro");
     const std::string& t = pc.text;
     EXPECT_TRUE(contains(t, "Menu"));
-    EXPECT_TRUE(contains(t, "Fresh bread \xE2\x80\x94 baked daily. Price < \xE2\x82\xAC" "5 & tax!"));
+    EXPECT_TRUE(contains(t, "Fresh bread \xE2\x80\x94 baked daily. Price < \xE2\x82\xAC"
+                            "5 & tax!"));
     EXPECT_TRUE(contains(t, "Coffee\nTea"));
     EXPECT_TRUE(contains(t, "Mon 8am"));
     EXPECT_TRUE(contains(t, "Math: 3 < 4 is true."));

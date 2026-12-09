@@ -44,8 +44,8 @@ void readNumber(const char* name, T& out)
     }
     catch (const std::exception&)
     {
-        throw std::invalid_argument(std::string("Environment variable ") + name +
-                                    " must be an integer, got '" + v + "'");
+        throw std::invalid_argument(std::string("Environment variable ") + name + " must be an integer, got '" + v +
+                                    "'");
     }
 }
 
@@ -73,8 +73,10 @@ std::string detectHome()
     for (int i = 0; i < 3; ++i)
     {
         std::error_code ec;
-        auto isHome = [&ec](const fs::path& d) {
-            return fs::is_directory(d / "sql" / "migrations", ec) || fs::is_regular_file(d / "models" / "vocab.txt", ec);
+        auto isHome = [&ec](const fs::path& d)
+        {
+            return fs::is_directory(d / "sql" / "migrations", ec) ||
+                   fs::is_regular_file(d / "models" / "vocab.txt", ec);
         };
         if (isHome(dir)) return dir.string();
         if (isHome(dir / "SemanticSearchEngine")) return (dir / "SemanticSearchEngine").string();
@@ -99,8 +101,8 @@ std::map<std::string, std::string> Config::parseDotEnv(const std::string& text)
         if (eq == std::string::npos || eq == 0) continue;
         std::string key = trim(line.substr(0, eq));
         std::string value = trim(line.substr(eq + 1));
-        if (value.size() >= 2 && ((value.front() == '"' && value.back() == '"') ||
-                                  (value.front() == '\'' && value.back() == '\'')))
+        if (value.size() >= 2 &&
+            ((value.front() == '"' && value.back() == '"') || (value.front() == '\'' && value.back() == '\'')))
         {
             value = value.substr(1, value.size() - 2);
         }
@@ -201,7 +203,8 @@ std::string Config::resolve(const std::string& path) const
 
 void Config::validate() const
 {
-    auto require = [](bool ok, const std::string& msg) {
+    auto require = [](bool ok, const std::string& msg)
+    {
         if (!ok) throw std::invalid_argument("Invalid configuration: " + msg);
     };
     require(indexType == "flat" || indexType == "hnsw" || indexType == "ivf",

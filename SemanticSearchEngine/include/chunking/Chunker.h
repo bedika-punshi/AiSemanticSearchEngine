@@ -7,9 +7,9 @@
 
 struct Chunk
 {
-    int index = 0;          // 0-based position within the document
-    std::string text;       // chunk text (used for embedding, keyword search and snippets)
-    int tokenCount = 0;     // WordPiece tokens, excluding [CLS]/[SEP]
+    int index = 0;      // 0-based position within the document
+    std::string text;   // chunk text (used for embedding, keyword search and snippets)
+    int tokenCount = 0; // WordPiece tokens, excluding [CLS]/[SEP]
 };
 
 // Splits documents into overlapping chunks of at most `chunkTokens` WordPiece

@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  DEPS: >-
+    build-essential cmake curl ca-certificates python3 postgresql-client
+    libpq-dev libopenblas-dev liblapack-dev libzip-dev libpugixml-dev libicu-dev
+    nlohmann-json3-dev libssl-dev libasio-dev
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.17.6 clang-format==23.1.5
+      - name: ruff
+        run: ruff check SemanticSearchEngine/scripts SemanticSearchEngine/tests
+      - name: clang-format
+        working-directory: SemanticSearchEngine
+        run: find include src tests/unit tools \( -name '*.cpp' -o -name '*.h' \) -print0 | xargs -0 clang-format --dry-run --Werror
+
+  build-test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: ["", address, thread]
+    name: build-test ${{ matrix.sanitizer || 'release' }}
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      CMAKE_PREFIX_PATH: /opt/faiss
+      LD_LIBRARY_PATH: /opt/faiss/lib
+    defaults:
+      run:
+        working-directory: SemanticSearchEngine
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $DEPS
+      - name: Cache FAISS build
+        id: faiss
+        uses: actions/cache@v4
+        with:
+          path: /opt/faiss
+          key: faiss-${{ runner.os }}-${{ hashFiles('SemanticSearchEngine/scripts/build_faiss.sh') }}
+      - name: Build FAISS
+        if: steps.faiss.outputs.cache-hit != 'true'
+        run: sudo scripts/build_faiss.sh /opt/faiss
+      - name: Cache model and third-party downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            SemanticSearchEngine/models
+            SemanticSearchEngine/third_party/_downloads
+          key: models-${{ hashFiles('SemanticSearchEngine/scripts/download_model.sh', 'SemanticSearchEngine/cmake/ThirdParty.cmake') }}
+      - run: scripts/download_model.sh
+      - name: Configure
+        run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.sanitizer && 'Debug' || 'Release' }}
+          -DSSE_SANITIZE=${{ matrix.sanitizer }}
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+      - name: Unit tests
+        env:
+          # FAISS parallelises with OpenMP; libgomp is not instrumented, so TSan
+          # would report its internal synchronisation. Run FAISS single-threaded.
+          OMP_NUM_THREADS: "1"
+          ASAN_OPTIONS: detect_leaks=1
+          TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1
+        run: ctest --test-dir build --output-on-failure -j2
+      - name: API integration test
+        if: matrix.sanitizer == ''
+        run: python3 tests/integration/test_api.py

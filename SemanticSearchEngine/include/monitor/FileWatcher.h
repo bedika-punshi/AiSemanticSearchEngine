@@ -23,7 +23,13 @@ class ParserRegistry;
 class FileWatcher
 {
 public:
-    enum class Mode { Auto, Inotify, Poll, Off };
+    enum class Mode
+    {
+        Auto,
+        Inotify,
+        Poll,
+        Off
+    };
     static Mode parseMode(const std::string& s); // throws std::invalid_argument
     static bool inotifyAvailable();
 

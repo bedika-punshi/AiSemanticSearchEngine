@@ -44,8 +44,7 @@ RecallPoint run(const VectorIndex& index, const std::vector<std::vector<long lon
 } // namespace
 
 std::vector<RecallPoint> measureRecall(Database& db, const VectorIndexOptions& base,
-                                       const std::vector<std::vector<float>>& queries, int k,
-                                       const RecallSweep& sweep)
+                                       const std::vector<std::vector<float>>& queries, int k, const RecallSweep& sweep)
 {
     std::vector<RecallPoint> out;
 
@@ -84,10 +83,10 @@ std::vector<RecallPoint> measureRecall(Database& db, const VectorIndexOptions& b
                 ann->setSearchParameters(o.hnswEfSearch, v);
             RecallPoint p = run(*ann, truth, queries, k);
             p.index = toString(type);
-            p.params = type == IndexType::HNSW
-                           ? "M=" + std::to_string(o.hnswM) + " efConstruction=" + std::to_string(o.hnswEfConstruction) +
-                                 " efSearch=" + std::to_string(v)
-                           : "nlist=" + std::to_string(o.ivfNlist) + " nprobe=" + std::to_string(v);
+            p.params = type == IndexType::HNSW ? "M=" + std::to_string(o.hnswM) +
+                                                     " efConstruction=" + std::to_string(o.hnswEfConstruction) +
+                                                     " efSearch=" + std::to_string(v)
+                                               : "nlist=" + std::to_string(o.ivfNlist) + " nprobe=" + std::to_string(v);
             p.buildSeconds = build;
             out.push_back(p);
         }

@@ -155,9 +155,11 @@ void FileWatcher::inotifyLoop()
     constexpr uint32_t kMask = IN_CREATE | IN_DELETE | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_ATTRIB |
                                IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR;
     std::unordered_map<int, std::string> dirs;
-    auto addTree = [&](const std::string& dir) {
+    auto addTree = [&](const std::string& dir)
+    {
         std::error_code ec;
-        auto add = [&](const std::string& d) {
+        auto add = [&](const std::string& d)
+        {
             const int wd = ::inotify_add_watch(fd, d.c_str(), kMask);
             if (wd >= 0)
                 dirs[wd] = d;

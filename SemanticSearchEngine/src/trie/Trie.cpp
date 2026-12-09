@@ -32,7 +32,8 @@ void Trie::buildNode(Node& n)
         buildNode(*child);
         candidates.insert(candidates.end(), child->top.begin(), child->top.end());
     }
-    const auto better = [this](int a, int b) {
+    const auto better = [this](int a, int b)
+    {
         const auto& ea = entries_[static_cast<size_t>(a)];
         const auto& eb = entries_[static_cast<size_t>(b)];
         return ea.weight != eb.weight ? ea.weight > eb.weight : ea.text < eb.text;

@@ -85,6 +85,6 @@ private:
     std::unique_ptr<Database> db_;
 };
 
-#define REQUIRE_DB()                                                                                  \
-    if (!TestDb::instance().available())                                                              \
+#define REQUIRE_DB()                                                                                                   \
+    if (!TestDb::instance().available())                                                                               \
     GTEST_SKIP() << "PostgreSQL not available (" << TestDb::instance().error() << ")"

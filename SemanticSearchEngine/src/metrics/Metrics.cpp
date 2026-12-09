@@ -67,9 +67,8 @@ std::string Metrics::routeLabel(const std::string& method, const std::string& pa
             first = false;
             continue; // leading empty segment
         }
-        const bool numeric = !seg.empty() && std::all_of(seg.begin(), seg.end(), [](unsigned char c) {
-            return std::isdigit(c);
-        });
+        const bool numeric =
+            !seg.empty() && std::all_of(seg.begin(), seg.end(), [](unsigned char c) { return std::isdigit(c); });
         out += "/" + (numeric ? std::string("{id}") : seg);
     }
     if (out.empty()) out = "/";

@@ -6,14 +6,14 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
-#include <set>
 #include <nlohmann/json.hpp>
+#include <set>
 #include <stdexcept>
 
 #include "app/Application.h"
-#include "metrics/Metrics.h"
 #include "indexing/Metadata.h"
 #include "indexing/Scanner.h"
+#include "metrics/Metrics.h"
 #include "monitor/FileWatcher.h"
 #include "search/QueryParser.h"
 #include "util/Log.h"
@@ -163,9 +163,14 @@ json documentJson(const DocumentRecord& d)
 
 json cacheJson(const CacheStats& c)
 {
-    return json{{"hits", c.hits},           {"misses", c.misses},     {"hitRate", c.hitRate()},
-                {"size", c.size},           {"capacity", c.capacity}, {"evictions", c.evictions},
-                {"expired", c.expired},     {"invalidations", c.invalidations},
+    return json{{"hits", c.hits},
+                {"misses", c.misses},
+                {"hitRate", c.hitRate()},
+                {"size", c.size},
+                {"capacity", c.capacity},
+                {"evictions", c.evictions},
+                {"expired", c.expired},
+                {"invalidations", c.invalidations},
                 {"staleRejected", c.staleRejected}};
 }
 
@@ -210,7 +215,8 @@ SearchRequest buildSearchRequest(const crow::request& req, int maxLimit)
     if (q)
     {
         if (q->size() > kMaxQueryChars)
-            throw ApiError(400, "query_too_long", "q must be at most " + std::to_string(kMaxQueryChars) + " characters");
+            throw ApiError(400, "query_too_long",
+                           "q must be at most " + std::to_string(kMaxQueryChars) + " characters");
         const SearchQuery parsed = QueryParser().parse(*q);
         r.query = parsed.semanticQuery;
         r.filter.author = parsed.author;
@@ -269,8 +275,8 @@ struct ServerMiddleware
         ctx.start = std::chrono::steady_clock::now();
         if (maxBytes > 0 && static_cast<long long>(req.body.size()) > maxBytes)
         {
-            res = errorResponse(413, "payload_too_large",
-                                "request body exceeds " + std::to_string(maxBytes) + " bytes");
+            res =
+                errorResponse(413, "payload_too_large", "request body exceeds " + std::to_string(maxBytes) + " bytes");
             res.end();
         }
     }
@@ -280,8 +286,8 @@ struct ServerMiddleware
         if (!metrics) return;
         const double ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ctx.start).count();
-        static const std::set<std::string> known = {"",        "health", "search",  "documents", "history",
-                                                    "stats",   "reindex", "metrics", "autocomplete"};
+        static const std::set<std::string> known = {"",      "health",  "search",  "documents",   "history",
+                                                    "stats", "reindex", "metrics", "autocomplete"};
         const std::string path = req.url.substr(0, req.url.find('?'));
         const std::string first = path.size() > 1 ? path.substr(1, path.find('/', 1) - 1) : "";
         const std::string route =
@@ -331,241 +337,300 @@ void ApiServer::stop() { impl_->crow.stop(); }
 void ApiServer::Impl::routes()
 {
     CROW_ROUTE(crow, "/")
-    ([] {
-        return jsonResponse(200, json{{"message", "Semantic Search Engine API"},
-                                      {"version", "2.0.0"},
-                                      {"endpoints",
-                                       {"GET /", "GET /health", "GET /search?q=&mode=&limit=&offset=&nocache=", "POST /search {json with the same fields}",
-                                        "GET /documents?limit=&offset=", "POST /documents (multipart upload)",
-                                        "GET /documents/<id>", "DELETE /documents/<id>", "GET /history",
-                                        "GET /stats", "POST /reindex?full=", "GET /reindex", "GET /autocomplete?q=&limit=",
-                                        "GET /metrics[?format=json]"}}});
-    });
+    (
+        []
+        {
+            return jsonResponse(
+                200,
+                json{{"message", "Semantic Search Engine API"},
+                     {"version", "2.0.0"},
+                     {"endpoints",
+                      {"GET /", "GET /health",
+                       "GET /search?q=&mode=&limit=&offset=&nocache=", "POST /search {json with the same fields}",
+                       "GET /documents?limit=&offset=", "POST /documents (multipart upload)", "GET /documents/<id>",
+                       "DELETE /documents/<id>", "GET /history", "GET /stats", "POST /reindex?full=", "GET /reindex",
+                       "GET /autocomplete?q=&limit=", "GET /metrics[?format=json]"}}});
+        });
 
     CROW_ROUTE(crow, "/health")
-    ([this] {
-        return guarded("/health", [&] {
-            const bool dbOk = app.db().ping();
-            const auto st = app.indexer().status();
-            json body{{"status", dbOk ? "OK" : "DEGRADED"},
-                      {"database", dbOk ? "Connected" : "Disconnected"},
-                      {"faiss", "Loaded"},
-                      {"vectors", app.index().size()},
-                      {"indexingStatus", st.running ? "Indexing" : (st.queued ? "Queued" : "Idle")},
-                      {"watcher", watcher ? watcher->activeMode() : "off"}};
-            if (dbOk) body["indexedDocuments"] = app.db().documentCount();
-            return jsonResponse(dbOk ? 200 : 503, body);
+    (
+        [this]
+        {
+            return guarded("/health",
+                           [&]
+                           {
+                               const bool dbOk = app.db().ping();
+                               const auto st = app.indexer().status();
+                               json body{{"status", dbOk ? "OK" : "DEGRADED"},
+                                         {"database", dbOk ? "Connected" : "Disconnected"},
+                                         {"faiss", "Loaded"},
+                                         {"vectors", app.index().size()},
+                                         {"indexingStatus", st.running ? "Indexing" : (st.queued ? "Queued" : "Idle")},
+                                         {"watcher", watcher ? watcher->activeMode() : "off"}};
+                               if (dbOk) body["indexedDocuments"] = app.db().documentCount();
+                               return jsonResponse(dbOk ? 200 : 503, body);
+                           });
         });
-    });
 
     // GET with query parameters, or POST with the same fields in a JSON body (long queries).
     CROW_ROUTE(crow, "/search")
-        .methods(crow::HTTPMethod::GET, crow::HTTPMethod::POST)([this](const crow::request& req) {
-        return guarded("/search", [&] {
-            const auto t0 = std::chrono::steady_clock::now();
-            const SearchRequest sr = buildSearchRequest(req, app.config().maxResultsLimit);
-            const SearchResponse res = app.search().search(sr);
-            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        .methods(crow::HTTPMethod::GET, crow::HTTPMethod::POST)(
+            [this](const crow::request& req)
+            {
+                return guarded(
+                    "/search",
+                    [&]
+                    {
+                        const auto t0 = std::chrono::steady_clock::now();
+                        const SearchRequest sr = buildSearchRequest(req, app.config().maxResultsLimit);
+                        const SearchResponse res = app.search().search(sr);
+                        const double ms =
+                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
-            json arr = json::array();
-            for (const auto& h : res.hits)
-            {
-                arr.push_back({{"documentId", h.document.id},
-                               {"title", h.document.title},
-                               {"filePath", h.document.filePath},
-                               {"fileType", h.document.fileType},
-                               {"author", h.document.author},
-                               {"category", h.document.category},
-                               {"tags", h.document.tags},
-                               {"similarity", h.similarity},
-                               {"score", h.score},
-                               {"keywordScore", h.keywordScore},
-                               {"semanticRank", h.semanticRank},
-                               {"keywordRank", h.keywordRank},
-                               {"chunkIndex", h.chunkIndex},
-                               {"snippet", h.snippet}});
-            }
-            try
-            {
-                app.db().saveSearch(param(req, "q").value_or(""), static_cast<int>(res.hits.size()), ms);
-            }
-            catch (const std::exception& e)
-            {
-                LOG_WARN("api", "could not record search history: " << e.what());
-            }
-            auto r = jsonResponse(200, arr);
-            r.set_header("X-Total-Count", std::to_string(res.total));
-            r.set_header("X-Search-Strategy", res.strategy);
-            r.set_header("X-Cache", res.cached ? "HIT" : "MISS");
-            return r;
-        });
-    });
+                        json arr = json::array();
+                        for (const auto& h : res.hits)
+                        {
+                            arr.push_back({{"documentId", h.document.id},
+                                           {"title", h.document.title},
+                                           {"filePath", h.document.filePath},
+                                           {"fileType", h.document.fileType},
+                                           {"author", h.document.author},
+                                           {"category", h.document.category},
+                                           {"tags", h.document.tags},
+                                           {"similarity", h.similarity},
+                                           {"score", h.score},
+                                           {"keywordScore", h.keywordScore},
+                                           {"semanticRank", h.semanticRank},
+                                           {"keywordRank", h.keywordRank},
+                                           {"chunkIndex", h.chunkIndex},
+                                           {"snippet", h.snippet}});
+                        }
+                        try
+                        {
+                            app.db().saveSearch(param(req, "q").value_or(""), static_cast<int>(res.hits.size()), ms);
+                        }
+                        catch (const std::exception& e)
+                        {
+                            LOG_WARN("api", "could not record search history: " << e.what());
+                        }
+                        auto r = jsonResponse(200, arr);
+                        r.set_header("X-Total-Count", std::to_string(res.total));
+                        r.set_header("X-Search-Strategy", res.strategy);
+                        r.set_header("X-Cache", res.cached ? "HIT" : "MISS");
+                        return r;
+                    });
+            });
 
     CROW_ROUTE(crow, "/documents")
-        .methods(crow::HTTPMethod::GET)([this](const crow::request& req) {
-            return guarded("/documents", [&] {
-                MetadataFilter f;
-                if (auto v = param(req, "author")) f.author = *v;
-                if (auto v = param(req, "category")) f.category = *v;
-                if (auto v = param(req, "tag")) f.tag = *v;
-                if (auto v = param(req, "type")) f.fileType = *v;
-                long long total = 0;
-                const auto docs = app.db().listDocuments(f, intParam(req, "limit", 100, 1, 1000),
-                                                         intParam(req, "offset", 0, 0, 10000000), &total);
-                json arr = json::array();
-                for (const auto& d : docs) arr.push_back(documentJson(d));
-                auto r = jsonResponse(200, arr);
-                r.set_header("X-Total-Count", std::to_string(total));
-                return r;
+        .methods(crow::HTTPMethod::GET)(
+            [this](const crow::request& req)
+            {
+                return guarded("/documents",
+                               [&]
+                               {
+                                   MetadataFilter f;
+                                   if (auto v = param(req, "author")) f.author = *v;
+                                   if (auto v = param(req, "category")) f.category = *v;
+                                   if (auto v = param(req, "tag")) f.tag = *v;
+                                   if (auto v = param(req, "type")) f.fileType = *v;
+                                   long long total = 0;
+                                   const auto docs =
+                                       app.db().listDocuments(f, intParam(req, "limit", 100, 1, 1000),
+                                                              intParam(req, "offset", 0, 0, 10000000), &total);
+                                   json arr = json::array();
+                                   for (const auto& d : docs) arr.push_back(documentJson(d));
+                                   auto r = jsonResponse(200, arr);
+                                   r.set_header("X-Total-Count", std::to_string(total));
+                                   return r;
+                               });
             });
-        });
 
     CROW_ROUTE(crow, "/documents")
-        .methods(crow::HTTPMethod::POST)([this](const crow::request& req) {
-            return guarded("POST /documents", [&] { return upload(req); });
-        });
+        .methods(crow::HTTPMethod::POST)([this](const crow::request& req)
+                                         { return guarded("POST /documents", [&] { return upload(req); }); });
 
     CROW_ROUTE(crow, "/documents/<int>")
-        .methods(crow::HTTPMethod::GET)([this](long long id) {
-            return guarded("/documents/<id>", [&] {
-                auto d = app.db().getDocument(id);
-                if (!d)
-                    throw ApiError(404, "not_found", "Document with ID " + std::to_string(id) + " not found");
-                return jsonResponse(200, documentJson(*d));
+        .methods(crow::HTTPMethod::GET)(
+            [this](long long id)
+            {
+                return guarded("/documents/<id>",
+                               [&]
+                               {
+                                   auto d = app.db().getDocument(id);
+                                   if (!d)
+                                       throw ApiError(404, "not_found",
+                                                      "Document with ID " + std::to_string(id) + " not found");
+                                   return jsonResponse(200, documentJson(*d));
+                               });
             });
-        });
 
     CROW_ROUTE(crow, "/documents/<int>")
-        .methods(crow::HTTPMethod::DELETE)([this](long long id) {
-            return guarded("DELETE /documents/<id>", [&] {
-                auto deleted = app.indexer().deleteDocument(id);
-                if (!deleted)
-                    throw ApiError(404, "not_found", "Document with ID " + std::to_string(id) + " not found");
-                return jsonResponse(200, json{{"deleted", id},
-                                              {"filePath", deleted->path},
-                                              {"chunksRemoved", deleted->chunkIds.size()},
-                                              {"note", "the file stays on disk but is excluded from future scans"}});
+        .methods(crow::HTTPMethod::DELETE)(
+            [this](long long id)
+            {
+                return guarded("DELETE /documents/<id>",
+                               [&]
+                               {
+                                   auto deleted = app.indexer().deleteDocument(id);
+                                   if (!deleted)
+                                       throw ApiError(404, "not_found",
+                                                      "Document with ID " + std::to_string(id) + " not found");
+                                   return jsonResponse(
+                                       200, json{{"deleted", id},
+                                                 {"filePath", deleted->path},
+                                                 {"chunksRemoved", deleted->chunkIds.size()},
+                                                 {"note", "the file stays on disk but is excluded from future scans"}});
+                               });
             });
-        });
 
     CROW_ROUTE(crow, "/history")
-    ([this](const crow::request& req) {
-        return guarded("/history", [&] {
-            long long total = 0;
-            const auto entries =
-                app.db().history(intParam(req, "limit", 100, 1, 1000), intParam(req, "offset", 0, 0, 10000000), &total);
-            json arr = json::array();
-            for (const auto& e : entries)
-                arr.push_back({{"query", e.query},
-                               {"searchedAt", displayTime(e.searchedAt)},
-                               {"resultCount", e.resultCount},
-                               {"latencyMs", e.latencyMs}});
-            auto r = jsonResponse(200, arr);
-            r.set_header("X-Total-Count", std::to_string(total));
-            return r;
+    (
+        [this](const crow::request& req)
+        {
+            return guarded("/history",
+                           [&]
+                           {
+                               long long total = 0;
+                               const auto entries = app.db().history(intParam(req, "limit", 100, 1, 1000),
+                                                                     intParam(req, "offset", 0, 0, 10000000), &total);
+                               json arr = json::array();
+                               for (const auto& e : entries)
+                                   arr.push_back({{"query", e.query},
+                                                  {"searchedAt", displayTime(e.searchedAt)},
+                                                  {"resultCount", e.resultCount},
+                                                  {"latencyMs", e.latencyMs}});
+                               auto r = jsonResponse(200, arr);
+                               r.set_header("X-Total-Count", std::to_string(total));
+                               return r;
+                           });
         });
-    });
 
     CROW_ROUTE(crow, "/stats")
-    ([this] {
-        return guarded("/stats", [&] {
-            const auto [queries, avg] = app.db().searchStats();
-            const auto st = app.indexer().status();
-            json body{{"totalDocuments", app.db().documentCount()},
-                      {"totalChunks", app.db().chunkCount()},
-                      {"totalQueries", queries},
-                      {"averageResultCount", avg},
-                      {"vectorIndex", app.index().describe()},
-                      {"vectors", app.index().size()},
-                      {"indexRuns", st.runs},
-                      {"resultCache", cacheJson(app.search().resultCacheStats())},
-                      {"embeddingCache", cacheJson(app.search().embeddingCacheStats())}};
-            if (st.last) body["lastIndexRun"] = runReportJson(*st.last);
-            return jsonResponse(200, body);
-        });
-    });
-
-    CROW_ROUTE(crow, "/reindex")
-        .methods(crow::HTTPMethod::POST)([this](const crow::request& req) {
-            return guarded("POST /reindex", [&] {
-                const bool full = boolParam(req, "full");
-                const bool fresh = app.indexer().requestRescan(full, "manual");
-                return jsonResponse(202, json{{"queued", true},
-                                              {"mergedWithPending", !fresh},
-                                              {"full", full},
-                                              {"status", "/reindex"}});
-            });
+    (
+        [this]
+        {
+            return guarded("/stats",
+                           [&]
+                           {
+                               const auto [queries, avg] = app.db().searchStats();
+                               const auto st = app.indexer().status();
+                               json body{{"totalDocuments", app.db().documentCount()},
+                                         {"totalChunks", app.db().chunkCount()},
+                                         {"totalQueries", queries},
+                                         {"averageResultCount", avg},
+                                         {"vectorIndex", app.index().describe()},
+                                         {"vectors", app.index().size()},
+                                         {"indexRuns", st.runs},
+                                         {"resultCache", cacheJson(app.search().resultCacheStats())},
+                                         {"embeddingCache", cacheJson(app.search().embeddingCacheStats())}};
+                               if (st.last) body["lastIndexRun"] = runReportJson(*st.last);
+                               return jsonResponse(200, body);
+                           });
         });
 
     CROW_ROUTE(crow, "/reindex")
-        .methods(crow::HTTPMethod::GET)([this] {
-            return guarded("GET /reindex", [&] {
-                const auto st = app.indexer().status();
-                json body{{"running", st.running}, {"queued", st.queued}, {"runs", st.runs}};
-                if (st.running) body["currentTrigger"] = st.currentTrigger;
-                if (st.last) body["last"] = runReportJson(*st.last);
-                return jsonResponse(200, body);
+        .methods(crow::HTTPMethod::POST)(
+            [this](const crow::request& req)
+            {
+                return guarded("POST /reindex",
+                               [&]
+                               {
+                                   const bool full = boolParam(req, "full");
+                                   const bool fresh = app.indexer().requestRescan(full, "manual");
+                                   return jsonResponse(202, json{{"queued", true},
+                                                                 {"mergedWithPending", !fresh},
+                                                                 {"full", full},
+                                                                 {"status", "/reindex"}});
+                               });
             });
-        });
+
+    CROW_ROUTE(crow, "/reindex")
+        .methods(crow::HTTPMethod::GET)(
+            [this]
+            {
+                return guarded("GET /reindex",
+                               [&]
+                               {
+                                   const auto st = app.indexer().status();
+                                   json body{{"running", st.running}, {"queued", st.queued}, {"runs", st.runs}};
+                                   if (st.running) body["currentTrigger"] = st.currentTrigger;
+                                   if (st.last) body["last"] = runReportJson(*st.last);
+                                   return jsonResponse(200, body);
+                               });
+            });
 
     CROW_ROUTE(crow, "/autocomplete")
-    ([this](const crow::request& req) {
-        return guarded("/autocomplete", [&] {
-            const std::string q = param(req, "q").value_or("");
-            if (text::trim(q).empty()) throw ApiError(400, "missing_query", "Query parameter 'q' is required");
-            if (q.size() > 200) throw ApiError(400, "query_too_long", "q must be at most 200 characters");
-            const int limit = intParam(req, "limit", 8, 1, static_cast<int>(Trie::kTopK));
-            json arr = json::array();
-            for (const auto& s : app.autocomplete().suggest(q, static_cast<size_t>(limit)))
-                arr.push_back({{"text", s.text}, {"weight", s.weight}});
-            return jsonResponse(200, arr);
+    (
+        [this](const crow::request& req)
+        {
+            return guarded("/autocomplete",
+                           [&]
+                           {
+                               const std::string q = param(req, "q").value_or("");
+                               if (text::trim(q).empty())
+                                   throw ApiError(400, "missing_query", "Query parameter 'q' is required");
+                               if (q.size() > 200)
+                                   throw ApiError(400, "query_too_long", "q must be at most 200 characters");
+                               const int limit = intParam(req, "limit", 8, 1, static_cast<int>(Trie::kTopK));
+                               json arr = json::array();
+                               for (const auto& s : app.autocomplete().suggest(q, static_cast<size_t>(limit)))
+                                   arr.push_back({{"text", s.text}, {"weight", s.weight}});
+                               return jsonResponse(200, arr);
+                           });
         });
-    });
 
     CROW_ROUTE(crow, "/metrics")
-    ([this](const crow::request& req) {
-        return guarded("/metrics", [&] {
-            const auto rc = app.search().resultCacheStats();
-            const auto ec = app.search().embeddingCacheStats();
-            if (param(req, "format").value_or("") == "json")
-            {
-                json routes = json::array();
-                for (const auto& r : metrics.summary())
+    (
+        [this](const crow::request& req)
+        {
+            return guarded(
+                "/metrics",
+                [&]
                 {
-                    json statuses = json::object();
-                    for (const auto& [code, n] : r.byStatus) statuses[std::to_string(code)] = n;
-                    routes.push_back({{"route", r.route},
-                                      {"count", r.count},
-                                      {"errors", r.errors},
-                                      {"meanMs", r.count ? r.sumMs / static_cast<double>(r.count) : 0.0},
-                                      {"p50Ms", r.p50},
-                                      {"p95Ms", r.p95},
-                                      {"p99Ms", r.p99},
-                                      {"maxMs", r.max},
-                                      {"window", r.windowSize},
-                                      {"byStatus", statuses}});
-                }
-                return jsonResponse(200, json{{"routes", routes},
-                                              {"resultCache", cacheJson(rc)},
-                                              {"embeddingCache", cacheJson(ec)}});
-            }
-            crow::response r(200);
-            r.set_header("Content-Type", "text/plain; version=0.0.4");
-            r.body = metrics.prometheus({{"sse_result_cache_hit_rate", rc.hitRate()},
-                                         {"sse_result_cache_hits", static_cast<double>(rc.hits)},
-                                         {"sse_result_cache_misses", static_cast<double>(rc.misses)},
-                                         {"sse_embedding_cache_hit_rate", ec.hitRate()},
-                                         {"sse_vectors", static_cast<double>(app.index().size())},
-                                         {"sse_index_tombstones", static_cast<double>(app.index().tombstones())}});
-            return r;
+                    const auto rc = app.search().resultCacheStats();
+                    const auto ec = app.search().embeddingCacheStats();
+                    if (param(req, "format").value_or("") == "json")
+                    {
+                        json routes = json::array();
+                        for (const auto& r : metrics.summary())
+                        {
+                            json statuses = json::object();
+                            for (const auto& [code, n] : r.byStatus) statuses[std::to_string(code)] = n;
+                            routes.push_back({{"route", r.route},
+                                              {"count", r.count},
+                                              {"errors", r.errors},
+                                              {"meanMs", r.count ? r.sumMs / static_cast<double>(r.count) : 0.0},
+                                              {"p50Ms", r.p50},
+                                              {"p95Ms", r.p95},
+                                              {"p99Ms", r.p99},
+                                              {"maxMs", r.max},
+                                              {"window", r.windowSize},
+                                              {"byStatus", statuses}});
+                        }
+                        return jsonResponse(200, json{{"routes", routes},
+                                                      {"resultCache", cacheJson(rc)},
+                                                      {"embeddingCache", cacheJson(ec)}});
+                    }
+                    crow::response r(200);
+                    r.set_header("Content-Type", "text/plain; version=0.0.4");
+                    r.body =
+                        metrics.prometheus({{"sse_result_cache_hit_rate", rc.hitRate()},
+                                            {"sse_result_cache_hits", static_cast<double>(rc.hits)},
+                                            {"sse_result_cache_misses", static_cast<double>(rc.misses)},
+                                            {"sse_embedding_cache_hit_rate", ec.hitRate()},
+                                            {"sse_vectors", static_cast<double>(app.index().size())},
+                                            {"sse_index_tombstones", static_cast<double>(app.index().tombstones())}});
+                    return r;
+                });
         });
-    });
 
     CROW_CATCHALL_ROUTE(crow)
-    ([](const crow::request& req, crow::response& res) {
-        res = errorResponse(404, "not_found", "no route for " + req.url);
-        res.end();
-    });
+    (
+        [](const crow::request& req, crow::response& res)
+        {
+            res = errorResponse(404, "not_found", "no route for " + req.url);
+            res.end();
+        });
 }
 
 crow::response ApiServer::Impl::upload(const crow::request& req)
@@ -585,9 +650,12 @@ crow::response ApiServer::Impl::upload(const crow::request& req)
         const std::string value = text::trim(part.body);
         if (value.empty()) continue;
         if (value.size() > 500) throw ApiError(400, "invalid_parameter", name->second + " is too long");
-        if (name->second == "author") author = value;
-        else if (name->second == "category") category = value;
-        else if (name->second == "tags") tags = value;
+        if (name->second == "author")
+            author = value;
+        else if (name->second == "category")
+            category = value;
+        else if (name->second == "tags")
+            tags = value;
     }
 
     const fs::path dir = fs::path(app.documentsRoot()) / "uploads";
@@ -620,7 +688,8 @@ crow::response ApiServer::Impl::upload(const crow::request& req)
             std::ifstream existing(dest, std::ios::binary);
             const std::string bytes((std::istreambuf_iterator<char>(existing)), std::istreambuf_iterator<char>());
             if (sha256::hex(bytes) == hash) break; // same upload again: reuse
-            dest = dir / (fs::path(name).stem().string() + "-" + std::to_string(i) + fs::path(name).extension().string());
+            dest =
+                dir / (fs::path(name).stem().string() + "-" + std::to_string(i) + fs::path(name).extension().string());
         }
         const bool existed = fs::exists(dest);
         if (!existed)
@@ -651,7 +720,8 @@ crow::response ApiServer::Impl::upload(const crow::request& req)
 
         const IndexRunReport rep = app.indexer().indexFiles({dest.string()}, "upload");
         const PipelineStats& s = rep.stats;
-        auto removeUpload = [&] {
+        auto removeUpload = [&]
+        {
             if (existed) return;
             std::error_code ec;
             fs::remove(dest, ec);
@@ -677,8 +747,8 @@ crow::response ApiServer::Impl::upload(const crow::request& req)
         {
             const auto id = app.db().documentIdForPath(normalizePath(dest.string()));
             const char* status = s.inserted ? "indexed" : (s.updated ? "updated" : "unchanged");
-            uploaded.push_back({{"filename", name}, {"documentId", id.value_or(0)}, {"status", status},
-                                {"chunks", s.chunksAdded}});
+            uploaded.push_back(
+                {{"filename", name}, {"documentId", id.value_or(0)}, {"status", status}, {"chunks", s.chunksAdded}});
         }
     }
     if (files == 0) throw ApiError(400, "no_files", "no file parts in the upload");

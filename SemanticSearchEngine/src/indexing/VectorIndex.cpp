@@ -142,8 +142,7 @@ void VectorIndex::addLocked(const std::vector<long long>& ids, const std::vector
         if (!ivf->is_trained)
         {
             // Train on the vectors we have; nlist limited so each list gets >= 39 points.
-            const size_t nlist =
-                std::max<size_t>(1, std::min<size_t>(static_cast<size_t>(options_.ivfNlist), n / 39));
+            const size_t nlist = std::max<size_t>(1, std::min<size_t>(static_cast<size_t>(options_.ivfNlist), n / 39));
             auto* quantizer = new faiss::IndexFlatIP(options_.dimension);
             auto* fresh = new faiss::IndexIVFFlat(quantizer, options_.dimension, nlist, faiss::METRIC_INNER_PRODUCT);
             fresh->own_fields = true;
@@ -273,9 +272,8 @@ std::vector<VectorHit> VectorIndex::searchSubset(const float* query, int k, cons
     }
     const size_t kk = std::min<size_t>(static_cast<size_t>(k), scored.size());
     std::partial_sort(scored.begin(), scored.begin() + static_cast<long>(kk), scored.end(),
-                      [](const VectorHit& a, const VectorHit& b) {
-                          return a.score > b.score || (a.score == b.score && a.id < b.id);
-                      });
+                      [](const VectorHit& a, const VectorHit& b)
+                      { return a.score > b.score || (a.score == b.score && a.id < b.id); });
     scored.resize(kk);
     return scored;
 }
@@ -417,7 +415,8 @@ std::unique_ptr<VectorIndex> VectorIndex::load(const std::string& path, const Ve
     get<uint32_t>(body, pos);
     const long long gen = get<int64_t>(body, pos);
     if (type != expected.type)
-        throw IndexLoadError("index type changed (file: " + toString(type) + ", config: " + toString(expected.type) + ")");
+        throw IndexLoadError("index type changed (file: " + toString(type) + ", config: " + toString(expected.type) +
+                             ")");
     if (dim != expected.dimension) throw IndexLoadError("embedding dimension changed");
 
     auto vi = std::make_unique<VectorIndex>(expected);

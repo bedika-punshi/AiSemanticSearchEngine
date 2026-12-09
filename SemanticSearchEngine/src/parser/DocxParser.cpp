@@ -57,9 +57,12 @@ void walk(const pugi::xml_node& node, std::string& out, bool inCell = false)
         else
         {
             walk(child, out, inCell || name == "w:tc");
-            if (name == "w:p") out += inCell ? ' ' : '\n'; // cell paragraphs join with spaces
-            else if (name == "w:tc") out += ' ';
-            else if (name == "w:tr" || name == "w:tbl") out += '\n';
+            if (name == "w:p")
+                out += inCell ? ' ' : '\n'; // cell paragraphs join with spaces
+            else if (name == "w:tc")
+                out += ' ';
+            else if (name == "w:tr" || name == "w:tbl")
+                out += '\n';
         }
     }
 }

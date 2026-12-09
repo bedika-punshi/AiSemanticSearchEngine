@@ -54,7 +54,8 @@ std::vector<std::string> Chunker::splitSentences(const std::string& paragraph)
     std::vector<std::string> out;
     std::size_t start = 0;
     const std::size_t n = paragraph.size();
-    auto emit = [&](std::size_t end) {
+    auto emit = [&](std::size_t end)
+    {
         std::string s = text::trim(std::string_view(paragraph).substr(start, end - start));
         if (!s.empty()) out.push_back(std::move(s));
         start = end;
@@ -222,8 +223,10 @@ std::vector<Chunk> Chunker::split(const std::string& text) const
     std::vector<Segment> segs;
     for (auto& s : segment(text))
     {
-        if (s.tokens > pieceBudget) splitLongSegment(s, pieceBudget, segs);
-        else segs.push_back(std::move(s));
+        if (s.tokens > pieceBudget)
+            splitLongSegment(s, pieceBudget, segs);
+        else
+            segs.push_back(std::move(s));
     }
 
     // 2. greedy packing with overlap.
@@ -232,7 +235,8 @@ std::vector<Chunk> Chunker::split(const std::string& text) const
     int currentTokens = 0;
     int freshInCurrent = 0; // segments that are not overlap copies
 
-    auto emit = [&]() {
+    auto emit = [&]()
+    {
         Chunk c;
         c.index = static_cast<int>(chunks.size());
         c.text = join(current);

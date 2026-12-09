@@ -141,13 +141,15 @@ TEST_F(DatabaseTest, CopyEscapingAndEmbeddingsRoundTrip)
     ASSERT_EQ(chunks.size(), 1u);
     EXPECT_EQ(chunks[cid].content, tricky);
     int seen = 0;
-    db().forEachEmbedding(3, [&](long long id, long long doc, const float* v) {
-        EXPECT_EQ(id, cid);
-        EXPECT_EQ(doc, r.results[0].documentId);
-        EXPECT_EQ(v[0], 0.125f);
-        EXPECT_EQ(v[1], -7.5f);
-        ++seen;
-    });
+    db().forEachEmbedding(3,
+                          [&](long long id, long long doc, const float* v)
+                          {
+                              EXPECT_EQ(id, cid);
+                              EXPECT_EQ(doc, r.results[0].documentId);
+                              EXPECT_EQ(v[0], 0.125f);
+                              EXPECT_EQ(v[1], -7.5f);
+                              ++seen;
+                          });
     EXPECT_EQ(seen, 1);
     EXPECT_THROW(db().forEachEmbedding(4, [](long long, long long, const float*) {}), std::runtime_error);
 }

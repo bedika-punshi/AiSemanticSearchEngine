@@ -117,7 +117,7 @@ private:
     const ParserRegistry& registry_;
     IndexManagerOptions options_;
 
-    std::mutex runMutex_; // one writer at a time
+    std::mutex runMutex_;                        // one writer at a time
     IndexingPipeline* activePipeline_ = nullptr; // guarded by stateMutex_
 
     mutable std::mutex stateMutex_;

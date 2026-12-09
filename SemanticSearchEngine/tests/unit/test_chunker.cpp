@@ -7,7 +7,8 @@ namespace
 {
 const Tokenizer& tok()
 {
-    static Tokenizer t = [] {
+    static Tokenizer t = []
+    {
         Tokenizer tk;
         if (!tk.loadVocab(std::string(SSE_SOURCE_DIR) + "/models/vocab.txt")) throw std::runtime_error("vocab");
         return tk;
@@ -34,8 +35,9 @@ TEST(Chunker, SentenceSplitting)
     EXPECT_EQ(Chunker::splitSentences("Pi is 3.14 approx. e.g. this stays. See example.com now."),
               (std::vector<std::string>{"Pi is 3.14 approx. e.g. this stays.", "See example.com now."}));
     EXPECT_EQ(Chunker::splitSentences("line one\nline two"), (std::vector<std::string>{"line one", "line two"}));
-    EXPECT_EQ(Chunker::splitSentences("\xE4\xBD\xA0\xE5\xA5\xBD\xE3\x80\x82\xE5\x86\x8D\xE8\xA7\x81\xEF\xBC\x81"),
-              (std::vector<std::string>{"\xE4\xBD\xA0\xE5\xA5\xBD\xE3\x80\x82", "\xE5\x86\x8D\xE8\xA7\x81\xEF\xBC\x81"}));
+    EXPECT_EQ(
+        Chunker::splitSentences("\xE4\xBD\xA0\xE5\xA5\xBD\xE3\x80\x82\xE5\x86\x8D\xE8\xA7\x81\xEF\xBC\x81"),
+        (std::vector<std::string>{"\xE4\xBD\xA0\xE5\xA5\xBD\xE3\x80\x82", "\xE5\x86\x8D\xE8\xA7\x81\xEF\xBC\x81"}));
     EXPECT_EQ(Chunker::splitSentences("He said \"Stop.\" Then left."),
               (std::vector<std::string>{"He said \"Stop.\"", "Then left."}));
 }

@@ -1,7 +1,7 @@
 #pragma once
 
-#include <string>
 #include "search/SearchQuery.h"
+#include <string>
 
 class QueryParser
 {

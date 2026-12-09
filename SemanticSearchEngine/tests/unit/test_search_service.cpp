@@ -1,9 +1,9 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
-#include <atomic>
 #include <set>
 #include <thread>
 
@@ -22,8 +22,8 @@ TEST(SearchAggregation, BestChunkPerDocumentInScoreOrder)
 {
     // chunk id -> document: 1,2,3 -> doc 10; 4 -> doc 20; 5 -> unknown
     auto docOf = [](long long c) -> long long { return c <= 3 ? 10 : (c == 4 ? 20 : -1); };
-    const auto docs = SearchService::aggregateByDocument({{1, 0.5f}, {4, 0.7f}, {2, 0.9f}, {3, 0.1f}, {5, 0.99f}},
-                                                         docOf);
+    const auto docs =
+        SearchService::aggregateByDocument({{1, 0.5f}, {4, 0.7f}, {2, 0.9f}, {3, 0.1f}, {5, 0.99f}}, docOf);
     ASSERT_EQ(docs.size(), 2u);
     EXPECT_EQ(docs[0].documentId, 10);
     EXPECT_EQ(docs[0].chunkId, 2); // best chunk wins and becomes the snippet
@@ -54,8 +54,8 @@ protected:
         mo.documentsRoot = root.string();
         mo.indexPath = (root / "idx.faiss").string();
         mo.excludeDirs = {};
-        manager = std::make_unique<IndexManager>(TestDb::instance().db(), *index, embedder, parser, chunker,
-                                                 registry, mo);
+        manager =
+            std::make_unique<IndexManager>(TestDb::instance().db(), *index, embedder, parser, chunker, registry, mo);
     }
     void TearDown() override
     {
@@ -94,9 +94,11 @@ TEST_F(SearchServiceTest, ReturnsDocumentsWithBestChunkAsSnippet)
     const auto states = TestDb::instance().db().loadFileStates();
     const long long longId = states.at(normalizePath((root / "guides/long.txt").string())).documentId;
     std::vector<long long> ids;
-    TestDb::instance().db().forEachEmbedding(FakeEmbedder::kDim, [&](long long id, long long doc, const float*) {
-        if (doc == longId) ids.push_back(id);
-    });
+    TestDb::instance().db().forEachEmbedding(FakeEmbedder::kDim,
+                                             [&](long long id, long long doc, const float*)
+                                             {
+                                                 if (doc == longId) ids.push_back(id);
+                                             });
     ASSERT_GE(ids.size(), 2u);
     const auto chunks = TestDb::instance().db().getChunks({ids[1]});
     const std::string secondChunk = chunks.at(ids[1]).content;
@@ -330,25 +332,27 @@ TEST_F(SearchServiceTest, SearchesRunSafelyDuringIndexing)
     std::atomic<int> searches{0}, errors{0};
     std::vector<std::thread> readers;
     for (int t = 0; t < 4; ++t)
-        readers.emplace_back([&, t] {
-            while (!done)
+        readers.emplace_back(
+            [&, t]
             {
-                try
+                while (!done)
                 {
-                    SearchRequest r;
-                    r.query = "concurrent indexing " + std::to_string(t);
-                    r.mode = t % 2 ? SearchMode::Semantic : SearchMode::Hybrid;
-                    r.useCache = t == 3;
-                    for (const auto& h : s.search(r).hits) EXPECT_GT(h.document.id, 0);
-                    ++searches;
+                    try
+                    {
+                        SearchRequest r;
+                        r.query = "concurrent indexing " + std::to_string(t);
+                        r.mode = t % 2 ? SearchMode::Semantic : SearchMode::Hybrid;
+                        r.useCache = t == 3;
+                        for (const auto& h : s.search(r).hits) EXPECT_GT(h.document.id, 0);
+                        ++searches;
+                    }
+                    catch (const std::exception& e)
+                    {
+                        ++errors;
+                        ADD_FAILURE() << e.what();
+                    }
                 }
-                catch (const std::exception& e)
-                {
-                    ++errors;
-                    ADD_FAILURE() << e.what();
-                }
-            }
-        });
+            });
     const auto report = manager->rescan(false, "test");
     fs::remove_all(root / "bulk");
     const auto report2 = manager->rescan(false, "test"); // deletions while searching

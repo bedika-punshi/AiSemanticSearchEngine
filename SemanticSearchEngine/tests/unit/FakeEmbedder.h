@@ -13,7 +13,8 @@
 #include "utils/Tokenizer.h"
 
 // Deterministic, thread-safe stand-in for the ONNX model: hashes the text into
-// a unit vector. Like the real (uncased) model it ignores case and spacing. Counts calls so tests can prove unchanged files are not re-embedded.
+// a unit vector. Like the real (uncased) model it ignores case and spacing. Counts calls so tests can prove unchanged
+// files are not re-embedded.
 class FakeEmbedder : public IEmbedder
 {
 public:
@@ -53,7 +54,8 @@ public:
 
 inline const Tokenizer& testTokenizer()
 {
-    static Tokenizer t = [] {
+    static Tokenizer t = []
+    {
         Tokenizer tk;
         if (!tk.loadVocab(std::string(SSE_SOURCE_DIR) + "/models/vocab.txt")) throw std::runtime_error("vocab");
         return tk;

@@ -15,7 +15,8 @@ const std::string kVocab = std::string(SSE_SOURCE_DIR) + "/models/vocab.txt";
 
 EmbeddingGenerator* generator()
 {
-    static std::unique_ptr<EmbeddingGenerator> g = [] {
+    static std::unique_ptr<EmbeddingGenerator> g = []
+    {
         std::unique_ptr<EmbeddingGenerator> e;
         if (!std::filesystem::exists(kModel)) return e; // model not downloaded
         e = std::make_unique<EmbeddingGenerator>();
@@ -34,7 +35,7 @@ float dot(const std::vector<float>& a, const std::vector<float>& b)
     return s;
 }
 
-#define REQUIRE_MODEL()                                                                        \
+#define REQUIRE_MODEL()                                                                                                \
     if (!generator()) GTEST_SKIP() << "models/model.onnx missing: run scripts/download_model.sh"
 } // namespace
 
@@ -58,9 +59,10 @@ TEST(Embedding, MatchesPythonReferenceImplementation)
 TEST(Embedding, BatchedEqualsOneByOneDespitePadding)
 {
     REQUIRE_MODEL();
-    const std::vector<std::string> texts = {"short", "a somewhat longer sentence about databases",
-                                            "x", "medium length text here", "another one",
-                                            "the longest sentence in this batch talks about many different things"};
+    const std::vector<std::string> texts = {
+        "short",       "a somewhat longer sentence about databases",
+        "x",           "medium length text here",
+        "another one", "the longest sentence in this batch talks about many different things"};
     const auto batched = generator()->embedBatch(texts);
     ASSERT_EQ(batched.size(), texts.size());
     for (size_t i = 0; i < texts.size(); ++i)
@@ -87,10 +89,12 @@ TEST(Embedding, ConcurrentCallsShareOneSession)
     std::atomic<int> bad{0};
     std::vector<std::thread> threads;
     for (int t = 0; t < 6; ++t)
-        threads.emplace_back([&] {
-            for (int i = 0; i < 5; ++i)
-                if (dot(generator()->embed("concurrency check sentence"), expected) < 0.99999f) ++bad;
-        });
+        threads.emplace_back(
+            [&]
+            {
+                for (int i = 0; i < 5; ++i)
+                    if (dot(generator()->embed("concurrency check sentence"), expected) < 0.99999f) ++bad;
+            });
     for (auto& th : threads) th.join();
     EXPECT_EQ(bad.load(), 0);
 }

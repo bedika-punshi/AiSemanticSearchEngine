@@ -21,7 +21,7 @@ struct ScannedFile
 struct ScanResult
 {
     std::vector<ScannedFile> files;
-    long long unsupported = 0; // regular files with no parser
+    long long unsupported = 0;       // regular files with no parser
     std::vector<std::string> errors; // directories/files that could not be read
 };
 

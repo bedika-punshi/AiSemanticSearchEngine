@@ -14,12 +14,12 @@ namespace
 const std::unordered_set<std::string>& stopWords()
 {
     static const std::unordered_set<std::string> words = {
-        "the",   "and",   "for",   "are",   "but",   "not",  "you",   "all",   "any",  "can",   "had",  "her",
-        "was",   "one",   "our",   "out",   "has",   "him",  "his",   "how",   "its",  "may",   "new",  "now",
-        "old",   "see",   "two",   "way",   "who",   "did",  "get",   "let",   "say",  "she",   "too",  "use",
-        "that",  "with",  "have",  "this",  "will",  "your", "from",  "they",  "been", "were",  "said", "each",
-        "which", "their", "there", "what",  "about", "would", "these", "other", "into", "than", "then", "them",
-        "some",  "could", "when",  "where", "while", "also", "more",  "most",  "such", "only",  "over", "very",
+        "the",   "and",   "for",   "are",   "but",   "not",    "you",   "all",   "any",   "can",   "had",  "her",
+        "was",   "one",   "our",   "out",   "has",   "him",    "his",   "how",   "its",   "may",   "new",  "now",
+        "old",   "see",   "two",   "way",   "who",   "did",    "get",   "let",   "say",   "she",   "too",  "use",
+        "that",  "with",  "have",  "this",  "will",  "your",   "from",  "they",  "been",  "were",  "said", "each",
+        "which", "their", "there", "what",  "about", "would",  "these", "other", "into",  "than",  "then", "them",
+        "some",  "could", "when",  "where", "while", "also",   "more",  "most",  "such",  "only",  "over", "very",
         "just",  "like",  "does",  "doesn", "don",   "should", "being", "here",  "after", "before"};
     return words;
 }
@@ -34,7 +34,8 @@ std::vector<std::string> Autocomplete::terms(const std::string& text)
 {
     std::vector<std::string> out;
     std::string cur;
-    auto flush = [&] {
+    auto flush = [&]
+    {
         if (cur.size() >= 3 && cur.size() <= 32 &&
             !std::all_of(cur.begin(), cur.end(), [](unsigned char c) { return std::isdigit(c); }) &&
             !stopWords().count(cur))
@@ -56,12 +57,14 @@ void Autocomplete::rebuild()
 {
     // Term frequency counted once per chunk (a chunk-level document frequency).
     std::unordered_map<std::string, double> freq;
-    db_.forEachChunkText([&](const std::string& text) {
-        auto words = terms(text);
-        std::sort(words.begin(), words.end());
-        words.erase(std::unique(words.begin(), words.end()), words.end());
-        for (auto& w : words) freq[w] += 1;
-    });
+    db_.forEachChunkText(
+        [&](const std::string& text)
+        {
+            auto words = terms(text);
+            std::sort(words.begin(), words.end());
+            words.erase(std::unique(words.begin(), words.end()), words.end());
+            for (auto& w : words) freq[w] += 1;
+        });
     std::vector<std::pair<std::string, double>> ranked(freq.begin(), freq.end());
     if (ranked.size() > maxTerms_)
     {

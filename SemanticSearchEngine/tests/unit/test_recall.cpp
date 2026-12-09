@@ -64,5 +64,5 @@ TEST(RecallBenchmark, FlatIsExactAndSweepIsMonotoneEnough)
     EXPECT_GT(points[2].recall, 0.95);
     EXPECT_EQ(points[3].index, "ivf");
     EXPECT_DOUBLE_EQ(points[4].recall, 1.0); // nprobe == nlist scans every list: exact
-    EXPECT_LT(points[3].recall, 1.0);         // nprobe 1 of 16 misses neighbours
+    EXPECT_LT(points[3].recall, 1.0);        // nprobe 1 of 16 misses neighbours
 }
