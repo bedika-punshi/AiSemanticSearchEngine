@@ -1,0 +1,36 @@
+{
+  "requests": 2000,
+  "succeeded": 2000,
+  "failed": 0,
+  "successRate": 1.0,
+  "concurrency": 16,
+  "mode": "hybrid",
+  "cache": "warm",
+  "queryField": "short",
+  "distinctQueries": 500,
+  "wallSeconds": 0.407,
+  "throughputRps": 4915.81,
+  "latencyMs": {
+    "mean": 3.202,
+    "p50": 2.935,
+    "p95": 6.017,
+    "p99": 7.684,
+    "max": 13.653
+  },
+  "sampleFailures": [],
+  "server": {
+    "documents": 8565,
+    "chunks": 13424,
+    "vectorIndex": "flat d=384 live=13424 stored=13424",
+    "resultCacheHitRate": 0.802
+  },
+  "hardware": {
+    "platform": "macOS-15.6.1-arm64-arm-64bit",
+    "machine": "arm64",
+    "logicalCpus": 8,
+    "cpu": "Apple M1 Pro",
+    "memoryBytes": 17179869184
+  },
+  "gitCommit": "1555d65",
+  "date": "2026-12-09T09:43:37Z"
+}

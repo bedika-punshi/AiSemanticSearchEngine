@@ -1,0 +1,36 @@
+{
+  "machine": {
+    "platform": "macOS-15.6.1-arm64-arm-64bit",
+    "processor": "arm"
+  },
+  "documents": 1000,
+  "documentSource": "data/corpus/arguana",
+  "queries": 1401,
+  "queryField": "short",
+  "intraOpThreads": 1,
+  "embedding_cosine_fp32_vs_int8": {
+    "mean": 0.994106113910675,
+    "p5": 0.9913341403007507,
+    "min": 0.9881188273429871
+  },
+  "top10_overlap_mean": 0.8815132048536759,
+  "speed": {
+    "fp32": {
+      "docs_per_second": 19.682199872824743,
+      "query_p50_ms": 3.313042,
+      "query_p95_ms": 7.156791,
+      "size_mb": 90.405214
+    },
+    "int8": {
+      "docs_per_second": 46.78277007310358,
+      "query_p50_ms": 1.2815,
+      "query_p95_ms": 2.685959,
+      "size_mb": 23.007597
+    },
+    "fp32_padded_to_256": {
+      "query_p50_ms": 71.416042,
+      "query_p95_ms": 71.979834
+    }
+  },
+  "onnxruntime_python": "1.19.2"
+}

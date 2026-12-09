@@ -1,0 +1,68 @@
+{
+  "filesInput": 2000,
+  "ortIntraOpThreads": 1,
+  "runs": [
+    {
+      "workers": 1,
+      "documents": 1999,
+      "duplicatesSkipped": 1,
+      "chunks": 3072,
+      "pipelineSeconds": 142.03,
+      "processSeconds": 142.241,
+      "documentsPerSecond": 14.07,
+      "chunksPerSecond": 21.63,
+      "workerEmbedSeconds": 139.233,
+      "workerParseSeconds": 2.766,
+      "writerDbSeconds": 6.54,
+      "speedupVsFirst": 1.0
+    },
+    {
+      "workers": 2,
+      "documents": 1999,
+      "duplicatesSkipped": 1,
+      "chunks": 3072,
+      "pipelineSeconds": 71.462,
+      "processSeconds": 71.663,
+      "documentsPerSecond": 27.97,
+      "chunksPerSecond": 42.99,
+      "workerEmbedSeconds": 140.181,
+      "workerParseSeconds": 2.573,
+      "writerDbSeconds": 4.712,
+      "speedupVsFirst": 1.99
+    },
+    {
+      "workers": 4,
+      "documents": 1999,
+      "duplicatesSkipped": 1,
+      "chunks": 3072,
+      "pipelineSeconds": 38.16,
+      "processSeconds": 38.358,
+      "documentsPerSecond": 52.38,
+      "chunksPerSecond": 80.5,
+      "workerEmbedSeconds": 148.826,
+      "workerParseSeconds": 2.974,
+      "writerDbSeconds": 2.719,
+      "speedupVsFirst": 3.72
+    },
+    {
+      "workers": 8,
+      "documents": 1999,
+      "duplicatesSkipped": 1,
+      "chunks": 3072,
+      "pipelineSeconds": 25.712,
+      "processSeconds": 25.93,
+      "documentsPerSecond": 77.74,
+      "chunksPerSecond": 119.47,
+      "workerEmbedSeconds": 196.469,
+      "workerParseSeconds": 6.429,
+      "writerDbSeconds": 20.442,
+      "speedupVsFirst": 5.52
+    }
+  ],
+  "machine": {
+    "platform": "macOS-15.6.1-arm64-arm-64bit",
+    "logicalCpus": 8
+  },
+  "gitCommit": "1555d65",
+  "date": "2026-12-09T09:48:47Z"
+}

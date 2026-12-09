@@ -67,6 +67,8 @@ def main():
     ap.add_argument("--queries", default=os.path.join(ROOT, "data", "eval", "queries.jsonl"))
     ap.add_argument("--bench", default=os.path.join(ROOT, "build", "embed_bench"))
     ap.add_argument("--limit", type=int, default=1000)
+    ap.add_argument("--query-field", default="short", choices=["short", "query"],
+                    help="queries.jsonl field used for query latency and top-10 overlap")
     ap.add_argument("--out", default=os.path.join(ROOT, "eval", "results", "quantization.json"))
     args = ap.parse_args()
 
@@ -84,7 +86,7 @@ def main():
 
     docs = load_texts(args.corpus, args.limit)
     with open(args.queries, encoding="utf-8") as f:
-        queries = [json.loads(line)["query"] for line in f if line.strip()]
+        queries = [json.loads(line)[args.query_field] for line in f if line.strip()]
 
     d_fp, d_q8 = embed(fp, tok, docs), embed(q8, tok, docs)
     q_fp, q_q8 = embed(fp, tok, queries), embed(q8, tok, queries)
@@ -108,13 +110,20 @@ def main():
         lat = bench(args.bench, model, qfile, ["--batch-sizes", "1", "--repeat", "3", "--query-latency"])[0]
         speed[name] = {"docs_per_second": thr["texts_per_second"], "query_p50_ms": lat["p50_ms"],
                        "query_p95_ms": lat["p95_ms"], "size_mb": os.path.getsize(model) / 1e6}
+    # The previous implementation padded every query to 256 tokens; measure that too.
+    padded = bench(args.bench, args.fp32, qfile,
+                   ["--batch-sizes", "1", "--repeat", "3", "--query-latency", "--pad-to-max"])[0]
+    speed["fp32_padded_to_256"] = {"query_p50_ms": padded["p50_ms"], "query_p95_ms": padded["p95_ms"]}
     os.remove(texts_file)
     os.remove(qfile)
 
     result = {
         "machine": {"platform": platform.platform(), "processor": platform.processor() or platform.machine()},
         "documents": len(docs),
+        "documentSource": args.corpus,
         "queries": len(queries),
+        "queryField": args.query_field,
+        "intraOpThreads": 1,
         "embedding_cosine_fp32_vs_int8": {"mean": float(cos.mean()), "p5": float(np.percentile(cos, 5)),
                                           "min": float(cos.min())},
         "top10_overlap_mean": float(np.mean(overlaps)),
