@@ -1,0 +1,51 @@
+# docker compose up --build
+#   frontend  http://localhost:3000   (nginx; /api -> backend)
+#   backend   http://localhost:8080   (REST API)
+#   db        PostgreSQL 17 (not published)
+# Requires DB_PASSWORD (e.g. in .env next to this file; see .env.example).
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env (see .env.example)}
+      POSTGRES_DB: ${DB_NAME:-semantic_search}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  backend:
+    build: ./SemanticSearchEngine
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-semantic_search}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD}
+      WATCH_MODE: ${WATCH_MODE:-auto}
+      INDEX_TYPE: ${INDEX_TYPE:-flat}
+      INDEX_WORKERS: ${INDEX_WORKERS:-4}
+      MAX_REQUEST_BYTES: "20971520"
+    ports:
+      - "8080:8080"
+    volumes:
+      - index:/app/data/index
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:80"
+
+volumes:
+  pgdata:
+  index:

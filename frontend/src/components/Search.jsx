@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { searchEngineService } from '../services/api';
 import { Search as SearchIcon, Filter, FileText, ChevronRight } from 'lucide-react';
 
@@ -8,11 +8,31 @@ export default function Search() {
   const [category, setCategory] = useState('');
   const [tag, setTag] = useState('');
   const [fileType, setFileType] = useState('');
+  const [mode, setMode] = useState('hybrid');
+  const [suggestions, setSuggestions] = useState([]);
 
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState(null);
+
+  // Autocomplete: ask the backend's trie for completions of the last word typed.
+  useEffect(() => {
+    const prefix = query.trim();
+    if (prefix.length < 2) {
+      setSuggestions([]);
+      return undefined;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const data = await searchEngineService.autocomplete(prefix, 8);
+        setSuggestions(Array.isArray(data) ? data.map((s) => s.text) : []);
+      } catch {
+        setSuggestions([]);
+      }
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   const handleSearch = async (e) => {
     e.preventDefault();
@@ -32,7 +52,7 @@ export default function Search() {
     try {
       setLoading(true);
       setError(null);
-      const data = await searchEngineService.search(compiledQuery);
+      const data = await searchEngineService.search(compiledQuery, { mode });
       setResults(data);
       setSearched(true);
     } catch (err) {
@@ -70,9 +90,27 @@ export default function Search() {
               placeholder="Type your search query (e.g. machine learning, vector index...)"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              list="search-suggestions"
+              autoComplete="off"
               style={{ width: '100%', paddingLeft: '48px' }}
             />
+            <datalist id="search-suggestions">
+              {suggestions.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
           </div>
+          <select
+            className="input-text"
+            value={mode}
+            onChange={(e) => setMode(e.target.value)}
+            aria-label="Search mode"
+            style={{ padding: '8px 12px' }}
+          >
+            <option value="hybrid">Hybrid</option>
+            <option value="semantic">Semantic</option>
+            <option value="keyword">Keyword</option>
+          </select>
           <button type="submit" className="btn-primary" disabled={loading}>
             {loading ? 'Searching...' : 'Search'}
           </button>
@@ -179,7 +217,7 @@ export default function Search() {
 
                   {/* Similarity Badge */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Similarity</span>
+                    <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>{res.similarity > 0 ? 'Similarity' : 'Score'}</span>
                     <span style={{
                       fontFamily: 'var(--font-display)',
                       fontWeight: 700,
@@ -188,7 +226,7 @@ export default function Search() {
                       background: 'rgba(139, 92, 246, 0.1)',
                       padding: '4px 10px',
                       borderRadius: '6px'
-                    }}>{(res.similarity).toFixed(2)}</span>
+                    }}>{(res.similarity > 0 ? res.similarity : res.score ?? 0).toFixed(3)}</span>
                   </div>
                 </div>
 

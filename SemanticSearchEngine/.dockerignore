@@ -1,0 +1,7 @@
+build*/
+third_party/_downloads/
+models/*.onnx
+data/
+eval/
+.ruff_cache/
+**/__pycache__/

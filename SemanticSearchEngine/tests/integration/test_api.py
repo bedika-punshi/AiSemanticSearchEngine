@@ -49,7 +49,8 @@ class Server:
         self.log = None
 
     def start(self):
-        self.log = tempfile.NamedTemporaryFile("w+", suffix=".log", delete=False)
+        # Stays open for the server's lifetime (it is the child's stdout); closed in stop().
+        self.log = tempfile.NamedTemporaryFile("w+", suffix=".log", delete=False)  # noqa: SIM115
         self.proc = subprocess.Popen([BIN, "serve"], env=self.env, stdout=self.log, stderr=subprocess.STDOUT)
         base = f"http://127.0.0.1:{self.env['API_PORT']}"
         deadline = time.time() + 60
@@ -67,9 +68,12 @@ class Server:
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             self.proc.wait(timeout=30)
+        if self.log and not self.log.closed:
+            self.log.close()
 
     def logs(self):
-        self.log.flush()
+        if not self.log.closed:
+            self.log.flush()
         return Path(self.log.name).read_text()
 
 

@@ -7,4 +7,4 @@ select = ["E", "F", "W", "B", "UP", "SIM", "PLW1510"]
 
 [lint.per-file-ignores]
 # Long literal strings of test characters.
-"SemanticSearchEngine/scripts/make_tokenizer_golden.py" = ["E501"]
+"**/make_tokenizer_golden.py" = ["E501"]
