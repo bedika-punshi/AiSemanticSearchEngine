@@ -12,25 +12,26 @@
 #include "database/DatabaseManager.h"
 #include "models/Document.h"
 #include "monitor/DirectoryMonitor.h"
+#include "config/Config.h"
 
 int main(int argc, char* argv[])
 {
-    // 1. Configure paths based on execution directory
-    std::string directoryPath = "../data/documents";
-    std::string modelPath = "../models/model.onnx";
-    std::string vocabPath = "../models/vocab.txt";
-    std::string faissPath = "../data/faiss_index/index.faiss";
-    std::string dbConfigPath = "../database.conf";
-
-    // If we run from project root, fall back to paths without "../"
-    if (!std::filesystem::exists(modelPath))
+    // 1. Configuration comes from environment variables (and an optional .env file).
+    Config config;
+    try
     {
-        directoryPath = "data/documents";
-        modelPath = "models/model.onnx";
-        vocabPath = "models/vocab.txt";
-        faissPath = "data/faiss_index/index.faiss";
-        dbConfigPath = "database.conf";
+        config = Config::fromEnvironment();
     }
+    catch (const std::exception& e)
+    {
+        std::cerr << e.what() << std::endl;
+        return 2;
+    }
+    std::string directoryPath = config.resolve(config.documentsDir);
+    std::string modelPath = config.resolve(config.modelPath);
+    std::string vocabPath = config.resolve(config.vocabPath);
+    std::string faissPath = config.resolve(config.indexDir) + "/index.faiss";
+    std::string dbConfigPath = "(environment)";
 
     // Allow command line override for the directory path
     if (argc > 1)
@@ -57,7 +58,7 @@ int main(int argc, char* argv[])
     {
         // Connect to PostgreSQL and create tables
         bool dbEnabled = false;
-        if (dbManager.connect(dbConfigPath))
+        if (dbManager.connect(config))
         {
             if (dbManager.createTables())
             {

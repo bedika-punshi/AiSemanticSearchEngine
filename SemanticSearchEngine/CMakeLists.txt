@@ -1,136 +1,75 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
-project(SemanticSearchEngine)
+project(SemanticSearchEngine LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-include_directories(include)
-
-# Find ONNX Runtime headers
-find_path(ONNXRUNTIME_INCLUDE_DIR
-    NAMES onnxruntime_cxx_api.h
-    HINTS
-        /opt/homebrew/include/onnxruntime
-        /opt/homebrew/include
-        /usr/local/include/onnxruntime
-        /usr/local/include
-        /opt/homebrew/Cellar/onnxruntime/1.27.1/include/onnxruntime
-    PATH_SUFFIXES onnxruntime
-)
-
-# Find ONNX Runtime library
-find_library(ONNXRUNTIME_LIBRARY
-    NAMES onnxruntime
-    HINTS
-        /opt/homebrew/lib
-        /usr/local/lib
-        /opt/homebrew/Cellar/onnxruntime/1.27.1/lib
-)
-
-if(NOT ONNXRUNTIME_INCLUDE_DIR OR NOT ONNXRUNTIME_LIBRARY)
-    message(FATAL_ERROR "ONNX Runtime not found! Please install it via Homebrew: brew install onnxruntime")
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
 endif()
 
-message(STATUS "Found ONNX Runtime headers: ${ONNXRUNTIME_INCLUDE_DIR}")
-message(STATUS "Found ONNX Runtime library: ${ONNXRUNTIME_LIBRARY}")
+option(SSE_BUILD_TESTS "Build unit tests" ON)
+set(SSE_SANITIZE "" CACHE STRING "Sanitizer to enable: address | thread | undefined | (empty)")
 
-include_directories(${ONNXRUNTIME_INCLUDE_DIR})
-# Include parent directory to ensure header dependencies resolve properly
-get_filename_component(ONNXRUNTIME_PARENT_INCLUDE_DIR "${ONNXRUNTIME_INCLUDE_DIR}" DIRECTORY)
-include_directories(${ONNXRUNTIME_PARENT_INCLUDE_DIR})
-
-# Find FAISS headers
-find_path(FAISS_INCLUDE_DIR
-    NAMES faiss/Index.h
-    HINTS
-        /opt/homebrew/include
-        /usr/local/include
-        /opt/homebrew/Cellar/faiss/1.14.3/include
-)
-
-# Find FAISS library
-find_library(FAISS_LIBRARY
-    NAMES faiss
-    HINTS
-        /opt/homebrew/lib
-        /usr/local/lib
-        /opt/homebrew/Cellar/faiss/1.14.3/lib
-)
-
-if(NOT FAISS_INCLUDE_DIR OR NOT FAISS_LIBRARY)
-    message(FATAL_ERROR "FAISS not found! Please install it via Homebrew: brew install faiss")
+if(SSE_SANITIZE STREQUAL "address")
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -g)
+    add_link_options(-fsanitize=address,undefined)
+elseif(SSE_SANITIZE STREQUAL "thread")
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer -g)
+    add_link_options(-fsanitize=thread)
+elseif(SSE_SANITIZE STREQUAL "undefined")
+    add_compile_options(-fsanitize=undefined -fno-omit-frame-pointer -g)
+    add_link_options(-fsanitize=undefined)
 endif()
 
-message(STATUS "Found FAISS headers: ${FAISS_INCLUDE_DIR}")
-message(STATUS "Found FAISS library: ${FAISS_LIBRARY}")
+list(APPEND CMAKE_PREFIX_PATH /opt/homebrew /opt/homebrew/opt/libpq /usr/local)
 
-include_directories(${FAISS_INCLUDE_DIR})
+include(cmake/ThirdParty.cmake)
 
-# Find PostgreSQL libpq headers
-find_path(POSTGRES_INCLUDE_DIR
-    NAMES libpq-fe.h
-    HINTS
-        /opt/homebrew/opt/libpq/include
-        /opt/homebrew/include
-        /usr/local/opt/libpq/include
-        /usr/local/include
-)
+# ---------------------------------------------------------------- FAISS
+find_path(FAISS_INCLUDE_DIR NAMES faiss/Index.h REQUIRED)
+find_library(FAISS_LIBRARY NAMES faiss REQUIRED)
+message(STATUS "FAISS: ${FAISS_LIBRARY}")
 
-# Find PostgreSQL libpq library
-find_library(POSTGRES_LIBRARY
-    NAMES pq
-    HINTS
-        /opt/homebrew/opt/libpq/lib
-        /opt/homebrew/lib
-        /usr/local/opt/libpq/lib
-        /usr/local/lib
-)
+# ---------------------------------------------------------------- libpq
+find_path(POSTGRES_INCLUDE_DIR NAMES libpq-fe.h
+    HINTS /opt/homebrew/opt/libpq/include /usr/include/postgresql REQUIRED)
+find_library(POSTGRES_LIBRARY NAMES pq HINTS /opt/homebrew/opt/libpq/lib REQUIRED)
 
-if(NOT POSTGRES_INCLUDE_DIR OR NOT POSTGRES_LIBRARY)
-    message(FATAL_ERROR "PostgreSQL client library (libpq) not found! Please install it via Homebrew: brew install libpq")
-endif()
-
-message(STATUS "Found PostgreSQL headers: ${POSTGRES_INCLUDE_DIR}")
-message(STATUS "Found PostgreSQL library: ${POSTGRES_LIBRARY}")
-
-include_directories(${POSTGRES_INCLUDE_DIR})
-
-# Find Crow headers
-find_path(CROW_INCLUDE_DIR
-    NAMES crow.h
-    HINTS
-        /opt/homebrew/include
-        /usr/local/include
-)
+# ---------------------------------------------------------------- Crow + Asio (header-only)
+find_path(ASIO_INCLUDE_DIR NAMES asio.hpp REQUIRED)
+find_path(CROW_INCLUDE_DIR NAMES crow.h)
 if(NOT CROW_INCLUDE_DIR)
-    message(FATAL_ERROR "Crow headers not found! Please install via: brew install crow")
+    include(FetchContent)
+    FetchContent_Declare(crow
+        URL https://github.com/CrowCpp/Crow/archive/refs/tags/v1.3.3.tar.gz
+        URL_HASH SHA256=b18621bd69f851f2df288fac715785ff8e4d0d468b99fc930cb2ff45a26c4ca6)
+    FetchContent_Populate(crow)
+    set(CROW_INCLUDE_DIR "${crow_SOURCE_DIR}/include")
 endif()
-message(STATUS "Found Crow headers: ${CROW_INCLUDE_DIR}")
-include_directories(${CROW_INCLUDE_DIR})
+message(STATUS "Crow: ${CROW_INCLUDE_DIR}")
 
-# Find Asio headers
-find_path(ASIO_INCLUDE_DIR
-    NAMES asio.hpp
-    HINTS
-        /opt/homebrew/include
-        /usr/local/include
-)
-if(NOT ASIO_INCLUDE_DIR)
-    message(FATAL_ERROR "Asio headers not found! Please install via: brew install asio")
-endif()
-message(STATUS "Found Asio headers: ${ASIO_INCLUDE_DIR}")
-include_directories(${ASIO_INCLUDE_DIR})
-
-# Add ASIO_STANDALONE definition to bypass Boost dependency
-add_definitions(-DASIO_STANDALONE)
-
-# Find Threads package
 find_package(Threads REQUIRED)
 
-file(GLOB_RECURSE SOURCES
-    src/*.cpp
-)
+# ---------------------------------------------------------------- core library
+file(GLOB_RECURSE SSE_SOURCES CONFIGURE_DEPENDS src/*.cpp)
+list(REMOVE_ITEM SSE_SOURCES "${CMAKE_SOURCE_DIR}/src/main.cpp")
 
-add_executable(search_engine ${SOURCES})
-target_link_libraries(search_engine PRIVATE ${ONNXRUNTIME_LIBRARY} ${FAISS_LIBRARY} ${POSTGRES_LIBRARY} Threads::Threads)
+add_library(sse_core STATIC ${SSE_SOURCES})
+target_include_directories(sse_core PUBLIC include)
+target_include_directories(sse_core SYSTEM PUBLIC
+    ${FAISS_INCLUDE_DIR} ${POSTGRES_INCLUDE_DIR} ${CROW_INCLUDE_DIR} ${ASIO_INCLUDE_DIR})
+target_compile_definitions(sse_core PUBLIC ASIO_STANDALONE)
+target_compile_options(sse_core PRIVATE -Wall -Wextra)
+target_link_libraries(sse_core PUBLIC
+    sse::onnxruntime ${FAISS_LIBRARY} ${POSTGRES_LIBRARY} Threads::Threads)
+
+set(CMAKE_BUILD_RPATH "${SSE_ORT_LIB_DIR}")
+set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib;@loader_path/../lib")
+
+add_executable(search_engine src/main.cpp)
+target_link_libraries(search_engine PRIVATE sse_core)
+set_target_properties(search_engine PROPERTIES BUILD_RPATH "${SSE_ORT_LIB_DIR}")
+
+install(TARGETS search_engine RUNTIME DESTINATION bin)

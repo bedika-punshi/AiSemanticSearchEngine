@@ -1,0 +1,32 @@
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+
+# Secrets: never commit real credentials
+.env
+*.env.local
+
+# Python tooling
+.venv/
+__pycache__/
+*.pyc
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# C++ build output
+SemanticSearchEngine/build*/
+SemanticSearchEngine/cmake-build-*/
+SemanticSearchEngine/third_party/_downloads/
+
+# Model binaries: fetched by SemanticSearchEngine/scripts/download_model.sh
+SemanticSearchEngine/models/*.onnx
+
+# Vector index: generated at runtime (rebuilt from PostgreSQL if missing)
+SemanticSearchEngine/data/index/
+SemanticSearchEngine/data/faiss_index/
+
+# Benchmark / eval scratch output
+SemanticSearchEngine/eval/results/*.tmp.json

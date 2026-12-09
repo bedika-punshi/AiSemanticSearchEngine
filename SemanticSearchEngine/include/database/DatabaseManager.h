@@ -5,6 +5,7 @@
 #include <optional>
 #include <set>
 #include "models/Document.h"
+#include "config/Config.h"
 
 // Forward declaration of PGconn to avoid exposing libpq headers to client code
 struct pg_conn;
@@ -23,8 +24,8 @@ public:
     DatabaseManager();
     ~DatabaseManager();
 
-    // Connects to the database. Loads credentials from database.conf.
-    bool connect(const std::string& configPath = "database.conf");
+    // Connects to the database using credentials from the environment-backed Config.
+    bool connect(const Config& config);
 
     // Disconnects from the database.
     bool disconnect();
@@ -72,7 +73,4 @@ private:
     PGconn* conn_ = nullptr;
     bool isConnected_ = false;
     std::set<std::string> preparedStatements_; // Track statements prepared in the current session
-
-    // Parses the credential file and builds the connection string.
-    std::string parseConfigFile(const std::string& configPath);
 };

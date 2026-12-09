@@ -14,118 +14,26 @@ DatabaseManager::~DatabaseManager()
     disconnect();
 }
 
-std::string DatabaseManager::parseConfigFile(const std::string& configPath)
-{
-    // Sensible defaults
-    std::string host = "localhost";
-    std::string port = "5432";
-    std::string dbname = "semantic_search";
-    std::string user = "postgres";
-    std::string password = "postgres";
-
-    std::ifstream file(configPath);
-    if (!file.is_open())
-    {
-        std::cerr << "Warning: Configuration file '" << configPath << "' not found. Using defaults (host=" 
-                  << host << ", port=" << port << ", dbname=" << dbname << ", user=" << user << ")." << std::endl;
-    }
-    else
-    {
-        std::string line;
-        while (std::getline(file, line))
-        {
-            // Remove trailing comment
-            size_t hashPos = line.find('#');
-            if (hashPos != std::string::npos)
-            {
-                line = line.substr(0, hashPos);
-            }
-
-            // Trim leading/trailing whitespace
-            line.erase(line.begin(), std::find_if(line.begin(), line.end(), [](unsigned char ch) {
-                return !std::isspace(ch);
-            }));
-            line.erase(std::find_if(line.rbegin(), line.rend(), [](unsigned char ch) {
-                return !std::isspace(ch);
-            }).base(), line.end());
-
-            if (line.empty())
-            {
-                continue;
-            }
-
-            size_t eqPos = line.find('=');
-            if (eqPos == std::string::npos)
-            {
-                continue;
-            }
-
-            std::string key = line.substr(0, eqPos);
-            std::string val = line.substr(eqPos + 1);
-
-            // Trim key/val
-            key.erase(key.begin(), std::find_if(key.begin(), key.end(), [](unsigned char ch) {
-                return !std::isspace(ch);
-            }));
-            key.erase(std::find_if(key.rbegin(), key.rend(), [](unsigned char ch) {
-                return !std::isspace(ch);
-            }).base(), key.end());
-
-            val.erase(val.begin(), std::find_if(val.begin(), val.end(), [](unsigned char ch) {
-                return !std::isspace(ch);
-            }));
-            val.erase(std::find_if(val.rbegin(), val.rend(), [](unsigned char ch) {
-                return !std::isspace(ch);
-            }).base(), val.end());
-
-            if (key == "host")
-            {
-                if (!val.empty()) host = val;
-            }
-            else if (key == "port")
-            {
-                bool isNumeric = !val.empty() && std::all_of(val.begin(), val.end(), ::isdigit);
-                if (isNumeric)
-                {
-                    port = val;
-                }
-                else
-                {
-                    std::cerr << "Error: Invalid port value '" << val << "' in config. Falling back to default 5432." << std::endl;
-                }
-            }
-            else if (key == "database" || key == "dbname")
-            {
-                if (!val.empty()) dbname = val;
-            }
-            else if (key == "username" || key == "user")
-            {
-                if (!val.empty()) user = val;
-            }
-            else if (key == "password")
-            {
-                password = val; // password can legally be empty
-            }
-            else
-            {
-                std::cerr << "Warning: Unknown configuration key '" << key << "' in config file." << std::endl;
-            }
-        }
-    }
-
-    return "host=" + host + " port=" + port + " dbname=" + dbname + " user=" + user + " password=" + password;
-}
-
-bool DatabaseManager::connect(const std::string& configPath)
+bool DatabaseManager::connect(const Config& config)
 {
     if (isConnected_)
     {
         return true;
     }
 
-    std::string conninfo = parseConfigFile(configPath);
+    // Parameterised connection: no string concatenation of credentials.
+    const char* keys[] = {"host", "port", "dbname", "user", "password", "application_name", nullptr};
+    const char* values[] = {config.dbHost.c_str(), config.dbPort.c_str(), config.dbName.c_str(),
+                            config.dbUser.c_str(), config.dbPassword.c_str(), "semantic_search_engine", nullptr};
+    if (config.dbPassword.empty())
+    {
+        keys[4] = "application_name";
+        values[4] = "semantic_search_engine";
+        keys[5] = nullptr;
+        values[5] = nullptr;
+    }
 
-    conn_ = PQconnectdb(conninfo.c_str());
+    conn_ = PQconnectdbParams(keys, values, 0);
 
     if (PQstatus(conn_) != CONNECTION_OK)
     {
