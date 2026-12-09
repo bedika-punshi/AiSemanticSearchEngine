@@ -76,6 +76,12 @@ endif()
 find_package(ICU REQUIRED COMPONENTS uc data)
 find_package(nlohmann_json CONFIG REQUIRED)
 
+# ---------------------------------------------------------------- OpenSSL (SHA-256)
+if(APPLE AND NOT OPENSSL_ROOT_DIR AND EXISTS /opt/homebrew/opt/openssl@3)
+    set(OPENSSL_ROOT_DIR /opt/homebrew/opt/openssl@3)
+endif()
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+
 # ---------------------------------------------------------------- core library
 file(GLOB_RECURSE SSE_SOURCES CONFIGURE_DEPENDS src/*.cpp)
 list(REMOVE_ITEM SSE_SOURCES "${CMAKE_SOURCE_DIR}/src/main.cpp")
@@ -87,7 +93,7 @@ target_include_directories(sse_core SYSTEM PUBLIC
 target_compile_definitions(sse_core PUBLIC ASIO_STANDALONE)
 target_compile_options(sse_core PRIVATE -Wall -Wextra)
 target_link_libraries(sse_core PUBLIC
-    sse::onnxruntime ${FAISS_LIBRARY} ${POSTGRES_LIBRARY} ${SSE_ZIP_TARGET} pugixml::pugixml ICU::uc ICU::data nlohmann_json::nlohmann_json Threads::Threads)
+    sse::onnxruntime ${FAISS_LIBRARY} ${POSTGRES_LIBRARY} ${SSE_ZIP_TARGET} pugixml::pugixml ICU::uc ICU::data nlohmann_json::nlohmann_json OpenSSL::Crypto Threads::Threads)
 if(SSE_ENABLE_PDF)
     target_link_libraries(sse_core PUBLIC sse::pdfium)
 endif()
