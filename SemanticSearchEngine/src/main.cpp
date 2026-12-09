@@ -48,7 +48,8 @@ int main(int argc, char* argv[])
     std::cout << "----------------------------------------" << std::endl;
 
     // 2. Initialize modules
-    DocumentParser parser;
+    const ParserRegistry parserRegistry = ParserRegistry::withDefaults();
+    DocumentParser parser(parserRegistry, config.maxFileBytes);
     DocumentIndexer indexer;
     EmbeddingGenerator generator;
     FaissIndex faissIndex;

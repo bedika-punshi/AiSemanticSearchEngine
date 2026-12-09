@@ -229,12 +229,8 @@ void ApiServer::start(int port)
                 return std::tolower(c);
             });
 
-            if (extension != ".txt" && extension != ".pdf" && extension != ".docx" &&
-                extension != ".md" && extension != ".html" && extension != ".htm" &&
-                extension != ".csv" && extension != ".cpp" && extension != ".c" &&
-                extension != ".h" && extension != ".hpp" && extension != ".java" &&
-                extension != ".py" && extension != ".js" && extension != ".ts" &&
-                extension != ".json" && extension != ".xml")
+            static const ParserRegistry uploadRegistry = ParserRegistry::withDefaults();
+            if (!uploadRegistry.find(extension))
             {
                 crow::json::wvalue failedDoc;
                 failedDoc["filename"] = filename;
@@ -279,15 +275,18 @@ void ApiServer::start(int port)
             }
 
             // Parse document content
-            DocumentParser parser;
-            Document doc = parser.parse(destPath);
-            if (doc.content.empty() || doc.content == "Error opening file" || doc.content == "Format not supported")
+            DocumentParser parser(uploadRegistry);
+            Document doc;
+            try
+            {
+                doc = parser.parse(destPath);
+            }
+            catch (const std::exception& e)
             {
                 crow::json::wvalue failedDoc;
                 failedDoc["filename"] = filename;
-                failedDoc["status"] = "Failed to parse document text content.";
+                failedDoc["status"] = std::string("Failed to parse document: ") + e.what();
                 failedList.push_back(std::move(failedDoc));
-                // Remove temporary file
                 std::filesystem::remove(destPath);
                 continue;
             }

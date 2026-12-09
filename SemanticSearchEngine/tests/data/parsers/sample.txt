@@ -1,0 +1,3 @@
+Semantic search finds documents by meaning.
+
+It uses   embeddings	and vector indexes.

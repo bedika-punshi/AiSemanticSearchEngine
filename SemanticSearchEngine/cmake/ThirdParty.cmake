@@ -70,3 +70,34 @@ set_target_properties(sse::onnxruntime PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${_ort_root}/include")
 set(SSE_ORT_LIB_DIR "${_ort_root}/lib" CACHE INTERNAL "")
 message(STATUS "ONNX Runtime: ${SSE_ORT_LIBRARY}")
+
+# ---------------------------------------------------------------- PDFium (BSD-3-Clause / Apache-2.0)
+# Prebuilt binaries from https://github.com/bblanchon/pdfium-binaries (MIT packaging).
+option(SSE_ENABLE_PDF "Build the PDF parser (downloads prebuilt PDFium)" ON)
+set(SSE_PDFIUM_RELEASE "chromium/8179")
+if(SSE_ENABLE_PDF)
+    if(SSE_PLATFORM STREQUAL "mac-arm64")
+        set(_pdfium_sha "44b7c6f55dd33454d0909728bd0adf6c86a8e141b36f07a6b6f50e228e1dfb46")
+    elseif(SSE_PLATFORM STREQUAL "linux-arm64")
+        set(_pdfium_sha "18bb6d568257b28d14f6c3b8bfb48caf73d4615b319ca4d43b424c2a03431d9f")
+    elseif(SSE_PLATFORM STREQUAL "linux-x64")
+        set(_pdfium_sha "b4766a6bf2856efbcc6c3cc7d6ae9022bdc6bb36ddc1acdd92d1f1873f773f4b")
+    else()
+        message(WARNING "No pinned PDFium build for ${SSE_PLATFORM}; PDF support disabled")
+        set(SSE_ENABLE_PDF OFF)
+    endif()
+endif()
+if(SSE_ENABLE_PDF)
+    string(REPLACE "/" "%2F" _pdfium_tag "${SSE_PDFIUM_RELEASE}")
+    sse_fetch_archive(pdfium-${SSE_PLATFORM}
+        "https://github.com/bblanchon/pdfium-binaries/releases/download/${_pdfium_tag}/pdfium-${SSE_PLATFORM}.tgz"
+        ${_pdfium_sha} _pdfium_root)
+    find_library(SSE_PDFIUM_LIBRARY NAMES pdfium PATHS "${_pdfium_root}/lib" NO_DEFAULT_PATH REQUIRED)
+    add_library(sse::pdfium SHARED IMPORTED GLOBAL)
+    set_target_properties(sse::pdfium PROPERTIES
+        IMPORTED_LOCATION "${SSE_PDFIUM_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${_pdfium_root}/include"
+        INTERFACE_COMPILE_DEFINITIONS SSE_HAVE_PDFIUM)
+    set(SSE_PDFIUM_LIB_DIR "${_pdfium_root}/lib" CACHE INTERNAL "")
+    message(STATUS "PDFium: ${SSE_PDFIUM_LIBRARY}")
+endif()

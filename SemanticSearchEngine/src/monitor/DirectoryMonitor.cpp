@@ -1,5 +1,14 @@
 #include "monitor/DirectoryMonitor.h"
 #include "parser/DocumentParser.h"
+
+namespace
+{
+const ParserRegistry& monitorRegistry()
+{
+    static const ParserRegistry registry = ParserRegistry::withDefaults();
+    return registry;
+}
+} // namespace
 #include <iostream>
 #include <sstream>
 #include <algorithm>
@@ -155,7 +164,7 @@ void DirectoryMonitor::handleFileAddition(const std::string& filePath)
     try
     {
         // Parse the document
-        DocumentParser parser;
+        DocumentParser parser(monitorRegistry());
         Document doc = parser.parse(filePath);
 
         if (doc.content.empty() || doc.content.rfind("Error", 0) == 0)
@@ -234,7 +243,7 @@ void DirectoryMonitor::handleFileModification(const std::string& filePath)
         }
 
         // Parse modified document
-        DocumentParser parser;
+        DocumentParser parser(monitorRegistry());
         Document doc = parser.parse(filePath);
 
         if (doc.content.empty() || doc.content.rfind("Error", 0) == 0)
@@ -354,15 +363,5 @@ void DirectoryMonitor::handleFileDeletion(const std::string& filePath)
 
 bool DirectoryMonitor::isSupportedFormat(const std::string& filePath) const
 {
-    std::filesystem::path pathObj(filePath);
-    std::string ext = pathObj.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
-        return std::tolower(c);
-    });
-
-    return (ext == ".txt" || ext == ".pdf" || ext == ".docx" || ext == ".md" ||
-            ext == ".html" || ext == ".htm" || ext == ".csv" ||
-            ext == ".cpp" || ext == ".c" || ext == ".h" || ext == ".hpp" ||
-            ext == ".java" || ext == ".py" || ext == ".js" || ext == ".ts" ||
-            ext == ".json" || ext == ".xml");
+    return monitorRegistry().isSupported(filePath);
 }

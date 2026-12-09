@@ -52,6 +52,20 @@ message(STATUS "Crow: ${CROW_INCLUDE_DIR}")
 
 find_package(Threads REQUIRED)
 
+# ---------------------------------------------------------------- DOCX: libzip (BSD-3) + pugixml (MIT)
+find_package(libzip CONFIG QUIET)
+if(TARGET libzip::zip)
+    set(SSE_ZIP_TARGET libzip::zip)
+else()
+    find_path(LIBZIP_INCLUDE_DIR NAMES zip.h REQUIRED)
+    find_library(LIBZIP_LIBRARY NAMES zip REQUIRED)
+    add_library(sse_libzip INTERFACE)
+    target_include_directories(sse_libzip INTERFACE ${LIBZIP_INCLUDE_DIR})
+    target_link_libraries(sse_libzip INTERFACE ${LIBZIP_LIBRARY})
+    set(SSE_ZIP_TARGET sse_libzip)
+endif()
+find_package(pugixml CONFIG REQUIRED)
+
 # ---------------------------------------------------------------- core library
 file(GLOB_RECURSE SSE_SOURCES CONFIGURE_DEPENDS src/*.cpp)
 list(REMOVE_ITEM SSE_SOURCES "${CMAKE_SOURCE_DIR}/src/main.cpp")
@@ -63,13 +77,21 @@ target_include_directories(sse_core SYSTEM PUBLIC
 target_compile_definitions(sse_core PUBLIC ASIO_STANDALONE)
 target_compile_options(sse_core PRIVATE -Wall -Wextra)
 target_link_libraries(sse_core PUBLIC
-    sse::onnxruntime ${FAISS_LIBRARY} ${POSTGRES_LIBRARY} Threads::Threads)
+    sse::onnxruntime ${FAISS_LIBRARY} ${POSTGRES_LIBRARY} ${SSE_ZIP_TARGET} pugixml::pugixml Threads::Threads)
+if(SSE_ENABLE_PDF)
+    target_link_libraries(sse_core PUBLIC sse::pdfium)
+endif()
 
-set(CMAKE_BUILD_RPATH "${SSE_ORT_LIB_DIR}")
+set(SSE_RUNTIME_LIB_DIRS "${SSE_ORT_LIB_DIR}" "${SSE_PDFIUM_LIB_DIR}")
 set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib;@loader_path/../lib")
 
 add_executable(search_engine src/main.cpp)
 target_link_libraries(search_engine PRIVATE sse_core)
-set_target_properties(search_engine PROPERTIES BUILD_RPATH "${SSE_ORT_LIB_DIR}")
+set_target_properties(search_engine PROPERTIES BUILD_RPATH "${SSE_RUNTIME_LIB_DIRS}")
 
 install(TARGETS search_engine RUNTIME DESTINATION bin)
+
+if(SSE_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
