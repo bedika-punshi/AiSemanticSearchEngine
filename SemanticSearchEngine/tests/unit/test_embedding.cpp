@@ -103,3 +103,14 @@ TEST(Embedding, SemanticSanity)
     const auto unrelated = generator()->embed("TCP congestion control algorithms");
     EXPECT_GT(dot(q, related), dot(q, unrelated));
 }
+
+// The query-embedding cache keys on the lower-cased, whitespace-collapsed query and
+// embeds that form. This is only valid because the model is uncased; verify it.
+TEST(Embedding, CaseAndSpacingDoNotChangeTheEmbedding)
+{
+    REQUIRE_MODEL();
+    const auto a = generator()->embed("How Do  Vector DATABASES work?");
+    const auto b = generator()->embed("how do vector databases work?");
+    ASSERT_EQ(a.size(), b.size());
+    for (size_t i = 0; i < a.size(); ++i) EXPECT_FLOAT_EQ(a[i], b[i]);
+}

@@ -143,3 +143,51 @@ TEST_F(SearchServiceTest, FiltersAndPagination)
     req.limit = 0;
     EXPECT_THROW(s.search(req), std::invalid_argument);
 }
+
+TEST_F(SearchServiceTest, ResultCacheHitsAndIsInvalidatedByIndexChanges)
+{
+    write("a.txt", "Alpha text about caching.");
+    ASSERT_TRUE(manager->rescan(false, "test").error.empty());
+    SearchService s = service();
+    manager->addChangeListener([&](long long) { s.invalidateResults(); });
+
+    SearchRequest req;
+    req.query = "caching";
+    EXPECT_FALSE(s.search(req).cached);
+    req.query = "  CACHING "; // same normalized key
+    const auto again = s.search(req);
+    EXPECT_TRUE(again.cached);
+    EXPECT_EQ(again.hits.size(), 1u);
+
+    req.useCache = false; // bypass
+    EXPECT_FALSE(s.search(req).cached);
+    req.useCache = true;
+
+    // Query embedding was computed once for the three searches.
+    EXPECT_EQ(s.embeddingCacheStats().misses, 1u);
+
+    // New document -> listener clears results -> fresh result includes it.
+    write("b.txt", "Beta text about caching too.");
+    ASSERT_EQ(manager->rescan(false, "test").stats.inserted, 1);
+    const auto fresh = s.search(req);
+    EXPECT_FALSE(fresh.cached);
+    EXPECT_EQ(fresh.hits.size(), 2u);
+    EXPECT_GE(s.resultCacheStats().invalidations, 1u);
+    EXPECT_EQ(s.resultCacheStats().hits, 1u);
+}
+
+TEST(SearchCacheKey, NormalizesQueryAndIncludesFiltersAndPage)
+{
+    SearchRequest a, b;
+    a.query = "Hello   World";
+    b.query = " hello world ";
+    EXPECT_EQ(SearchService::cacheKey(a), SearchService::cacheKey(b));
+    b.filter.author = "x";
+    EXPECT_NE(SearchService::cacheKey(a), SearchService::cacheKey(b));
+    b.filter = {};
+    b.offset = 10;
+    EXPECT_NE(SearchService::cacheKey(a), SearchService::cacheKey(b));
+    b.offset = 0;
+    b.mode = SearchMode::Keyword;
+    EXPECT_NE(SearchService::cacheKey(a), SearchService::cacheKey(b));
+}

@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "cache/LruCache.h"
 #include "database/Database.h"
 
 class IEmbedder;
@@ -21,6 +22,7 @@ struct SearchRequest
     int limit = 10;
     int offset = 0;
     SearchMode mode = SearchMode::Semantic;
+    bool useCache = true; // false: bypass the result cache (benchmarks: "cold" queries)
 };
 
 struct SearchHit
@@ -38,12 +40,17 @@ struct SearchResponse
     std::vector<SearchHit> hits; // the requested page
     long long total = 0;         // documents ranked (see README: a lower bound for semantic search)
     std::string strategy;        // how the results were produced, for debugging/metrics
+    bool cached = false;         // served from the result cache
 };
 
 struct SearchOptions
 {
     int minCandidateChunks = 50; // first FAISS k
     int snippetBytes = 300;
+    std::size_t resultCacheCapacity = 1024; // 0 disables
+    std::chrono::milliseconds resultCacheTtl{std::chrono::minutes(5)};
+    std::size_t embeddingCacheCapacity = 4096; // 0 disables
+    std::chrono::milliseconds embeddingCacheTtl{std::chrono::hours(1)};
 };
 
 // Chunk-level retrieval with document-level results: every document is scored by
@@ -54,6 +61,15 @@ public:
     SearchService(Database& db, const VectorIndex& index, const IEmbedder& embedder, SearchOptions options = {});
 
     SearchResponse search(const SearchRequest& request) const;
+
+    // Drops all cached results; called whenever the indexed data changes.
+    void invalidateResults() const { results_.clear(); }
+    CacheStats resultCacheStats() const { return results_.stats(); }
+    CacheStats embeddingCacheStats() const { return embeddings_.stats(); }
+
+    // Cache key: lower-cased, whitespace-collapsed query + filters + mode + page.
+    static std::string normalizeQuery(const std::string& q);
+    static std::string cacheKey(const SearchRequest& r);
 
     // Helpers shared with the hybrid ranking (exposed for tests).
     struct DocScore
@@ -69,6 +85,8 @@ public:
                                                      DocOf&& docOf);
 
 private:
+    SearchResponse compute(const SearchRequest& request) const;
+    std::vector<float> queryEmbedding(const std::string& query) const;
     SearchResponse semantic(const SearchRequest& request) const;
     std::vector<SearchHit> materialize(const std::vector<DocScore>& page) const;
 
@@ -76,6 +94,8 @@ private:
     const VectorIndex& index_;
     const IEmbedder& embedder_;
     SearchOptions options_;
+    mutable LruCache<std::string, SearchResponse> results_;
+    mutable LruCache<std::string, std::vector<float>> embeddings_;
 };
 
 template <typename DocOf>

@@ -145,6 +145,14 @@ json documentJson(const DocumentRecord& d)
                 {"contentHash", d.contentHash}};
 }
 
+json cacheJson(const CacheStats& c)
+{
+    return json{{"hits", c.hits},           {"misses", c.misses},     {"hitRate", c.hitRate()},
+                {"size", c.size},           {"capacity", c.capacity}, {"evictions", c.evictions},
+                {"expired", c.expired},     {"invalidations", c.invalidations},
+                {"staleRejected", c.staleRejected}};
+}
+
 json runReportJson(const IndexRunReport& r)
 {
     const PipelineStats& s = r.stats;
@@ -202,6 +210,7 @@ SearchRequest buildSearchRequest(const crow::request& req, int maxLimit)
     r.limit = intParam(req, "limit", 10, 1, maxLimit);
     r.offset = intParam(req, "offset", 0, 0, 100000);
     if (auto m = param(req, "mode")) r.mode = parseSearchMode(*m);
+    r.useCache = !boolParam(req, "nocache");
     return r;
 }
 
@@ -291,7 +300,7 @@ void ApiServer::Impl::routes()
         return jsonResponse(200, json{{"message", "Semantic Search Engine API"},
                                       {"version", "2.0.0"},
                                       {"endpoints",
-                                       {"GET /", "GET /health", "GET /search?q=&mode=&limit=&offset=",
+                                       {"GET /", "GET /health", "GET /search?q=&mode=&limit=&offset=&nocache=",
                                         "GET /documents?limit=&offset=", "POST /documents (multipart upload)",
                                         "GET /documents/<id>", "DELETE /documents/<id>", "GET /history",
                                         "GET /stats", "POST /reindex?full=", "GET /reindex"}}});
@@ -347,6 +356,7 @@ void ApiServer::Impl::routes()
             auto r = jsonResponse(200, arr);
             r.set_header("X-Total-Count", std::to_string(res.total));
             r.set_header("X-Search-Strategy", res.strategy);
+            r.set_header("X-Cache", res.cached ? "HIT" : "MISS");
             return r;
         });
     });
@@ -427,7 +437,9 @@ void ApiServer::Impl::routes()
                       {"averageResultCount", avg},
                       {"vectorIndex", app.index().describe()},
                       {"vectors", app.index().size()},
-                      {"indexRuns", st.runs}};
+                      {"indexRuns", st.runs},
+                      {"resultCache", cacheJson(app.search().resultCacheStats())},
+                      {"embeddingCache", cacheJson(app.search().embeddingCacheStats())}};
             if (st.last) body["lastIndexRun"] = runReportJson(*st.last);
             return jsonResponse(200, body);
         });

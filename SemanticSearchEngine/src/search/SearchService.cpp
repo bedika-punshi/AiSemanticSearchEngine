@@ -1,5 +1,6 @@
 #include "search/SearchService.h"
 
+#include <cctype>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -30,15 +31,66 @@ const char* toString(SearchMode m)
 
 SearchService::SearchService(Database& db, const VectorIndex& index, const IEmbedder& embedder,
                              SearchOptions options)
-    : db_(db), index_(index), embedder_(embedder), options_(options)
+    : db_(db), index_(index), embedder_(embedder), options_(options),
+      results_(options.resultCacheCapacity, options.resultCacheTtl),
+      embeddings_(options.embeddingCacheCapacity, options.embeddingCacheTtl)
 {
+}
+
+std::string SearchService::normalizeQuery(const std::string& q)
+{
+    std::string out;
+    bool space = false;
+    for (unsigned char c : text::toLower(text::trim(q)))
+    {
+        if (std::isspace(c))
+        {
+            space = true;
+            continue;
+        }
+        if (space && !out.empty()) out += ' ';
+        space = false;
+        out += static_cast<char>(c);
+    }
+    return out;
+}
+
+std::string SearchService::cacheKey(const SearchRequest& r)
+{
+    return std::string(toString(r.mode)) + '\x1f' + normalizeQuery(r.query) + '\x1f' + r.filter.cacheKey() + '\x1f' +
+           std::to_string(r.limit) + '\x1f' + std::to_string(r.offset);
 }
 
 SearchResponse SearchService::search(const SearchRequest& request) const
 {
     if (request.limit < 1) throw std::invalid_argument("limit must be >= 1");
     if (request.offset < 0) throw std::invalid_argument("offset must be >= 0");
-    return semantic(request);
+    if (!request.useCache) return compute(request);
+
+    const std::string key = cacheKey(request);
+    if (auto hit = results_.get(key))
+    {
+        hit->cached = true;
+        return std::move(*hit);
+    }
+    // Read the epoch first: if the index changes while we compute, the result is
+    // returned but not cached.
+    const auto epoch = results_.epoch();
+    SearchResponse res = compute(request);
+    results_.put(key, res, epoch);
+    return res;
+}
+
+SearchResponse SearchService::compute(const SearchRequest& request) const { return semantic(request); }
+
+std::vector<float> SearchService::queryEmbedding(const std::string& query) const
+{
+    // The model is uncased, so case and spacing do not change the embedding.
+    const std::string key = normalizeQuery(query);
+    if (auto v = embeddings_.get(key)) return std::move(*v);
+    std::vector<float> v = embedder_.embed(key);
+    embeddings_.put(key, v);
+    return v;
 }
 
 SearchResponse SearchService::semantic(const SearchRequest& request) const
@@ -49,7 +101,7 @@ SearchResponse SearchService::semantic(const SearchRequest& request) const
         out.strategy = "empty";
         return out;
     }
-    const std::vector<float> q = embedder_.embed(request.query);
+    const std::vector<float> q = queryEmbedding(request.query);
 
     // Post-filter: rank chunks with FAISS, then keep documents matching the filter.
     std::unordered_set<long long> allowed;
