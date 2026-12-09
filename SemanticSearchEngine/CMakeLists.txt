@@ -31,6 +31,11 @@ include(cmake/ThirdParty.cmake)
 find_path(FAISS_INCLUDE_DIR NAMES faiss/Index.h REQUIRED)
 find_library(FAISS_LIBRARY NAMES faiss REQUIRED)
 message(STATUS "FAISS: ${FAISS_LIBRARY}")
+# FAISS HNSW headers include <omp.h>; AppleClang needs Homebrew's keg-only libomp for it.
+find_path(OMP_INCLUDE_DIR NAMES omp.h HINTS /opt/homebrew/opt/libomp/include /usr/local/opt/libomp/include)
+if(NOT OMP_INCLUDE_DIR)
+    set(OMP_INCLUDE_DIR "")
+endif()
 
 # ---------------------------------------------------------------- libpq
 find_path(POSTGRES_INCLUDE_DIR NAMES libpq-fe.h
@@ -89,7 +94,7 @@ list(REMOVE_ITEM SSE_SOURCES "${CMAKE_SOURCE_DIR}/src/main.cpp")
 add_library(sse_core STATIC ${SSE_SOURCES})
 target_include_directories(sse_core PUBLIC include)
 target_include_directories(sse_core SYSTEM PUBLIC
-    ${FAISS_INCLUDE_DIR} ${POSTGRES_INCLUDE_DIR} ${CROW_INCLUDE_DIR} ${ASIO_INCLUDE_DIR})
+    ${FAISS_INCLUDE_DIR} ${POSTGRES_INCLUDE_DIR} ${CROW_INCLUDE_DIR} ${ASIO_INCLUDE_DIR} ${OMP_INCLUDE_DIR})
 target_compile_definitions(sse_core PUBLIC ASIO_STANDALONE)
 target_compile_options(sse_core PRIVATE -Wall -Wextra)
 target_link_libraries(sse_core PUBLIC
