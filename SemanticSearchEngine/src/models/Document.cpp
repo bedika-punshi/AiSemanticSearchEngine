@@ -8,6 +8,7 @@ Document::Document()
     tags = "";
     fileSize = 0;
     createdAt = "";
+    checksum = "";
 }
 
 Document::Document(
@@ -28,4 +29,5 @@ Document::Document(
     this->tags = "";
     this->fileSize = 0;
     this->createdAt = "";
+    this->checksum = "";
 }

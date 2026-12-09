@@ -6,6 +6,8 @@
 #include "embedding/EmbeddingGenerator.h"
 #include <memory>
 
+class DirectoryMonitor;
+
 class ApiServer
 {
 public:
@@ -13,7 +15,9 @@ public:
         DatabaseManager& dbManager,
         FaissIndex& faissIndex,
         DocumentIndexer& indexer,
-        EmbeddingGenerator& generator
+        EmbeddingGenerator& generator,
+        const std::string& faissPath = "../data/faiss_index/index.faiss",
+        DirectoryMonitor* monitor = nullptr
     );
     ~ApiServer();
 
@@ -29,6 +33,8 @@ private:
     FaissIndex& faissIndex_;
     DocumentIndexer& indexer_;
     EmbeddingGenerator& generator_;
+    std::string faissPath_;
+    DirectoryMonitor* monitor_ = nullptr;
 
     void* crowAppPtr_ = nullptr; // Pointer to wrap the crow::SimpleApp instance
 };

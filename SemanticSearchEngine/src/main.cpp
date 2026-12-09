@@ -11,6 +11,7 @@
 #include "api/ApiServer.h"
 #include "database/DatabaseManager.h"
 #include "models/Document.h"
+#include "monitor/DirectoryMonitor.h"
 
 int main(int argc, char* argv[])
 {
@@ -148,9 +149,17 @@ int main(int argc, char* argv[])
         std::cout << "Verification Succeeded!" << std::endl;
         std::cout << "----------------------------------------" << std::endl;
 
-        // 11. Initialize API Server
-        ApiServer apiServer(dbManager, loadedIndex, indexer, generator);
+        // 11. Start Directory Monitor
+        std::cout << "Starting Directory Monitor on: " << directoryPath << "..." << std::endl;
+        DirectoryMonitor monitor(directoryPath, dbManager, loadedIndex, indexer, generator, faissPath);
+        monitor.start();
+
+        // 12. Initialize and Start API Server
+        ApiServer apiServer(dbManager, loadedIndex, indexer, generator, faissPath, &monitor);
         apiServer.start(8080);
+
+        // 13. Stop Directory Monitor upon server exit
+        monitor.stop();
     }
     catch (const std::exception& e)
     {

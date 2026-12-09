@@ -65,6 +65,9 @@ public:
     // Retrieves search history stats (total queries, avg result count).
     std::pair<int, double> getSearchStats();
 
+    // Checks if a document checksum already exists in the database.
+    bool documentExistsByChecksum(const std::string& checksum);
+
 private:
     PGconn* conn_ = nullptr;
     bool isConnected_ = false;

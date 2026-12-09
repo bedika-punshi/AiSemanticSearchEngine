@@ -17,6 +17,7 @@ public:
     std::string tags;
     long long fileSize = 0;
     std::string createdAt;
+    std::string checksum;
 
     Document();
 

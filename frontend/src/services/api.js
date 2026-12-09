@@ -51,6 +51,16 @@ export const searchEngineService = {
     const response = await api.get('/stats');
     return response.data;
   },
+
+  // POST /documents
+  uploadDocuments: async (formData) => {
+    const response = await api.post('/documents', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+    return response.data;
+  },
 };
 
 export default api;

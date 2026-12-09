@@ -17,6 +17,8 @@ struct FaissSearchResult
     float distance;
 };
 
+#include <mutex>
+
 class FaissIndex
 {
 public:
@@ -58,10 +60,14 @@ public:
     // Loads the FAISS index and the document ID map from files.
     void loadIndex(const std::string& filePath);
 
+    // Removes the mapping for a document by setting its mapping value to -1
+    void removeDocumentMapping(int documentId);
+
 private:
     std::unique_ptr<faiss::Index> index_;
     int dimension_ = 0;
     
     // Mapping from FAISS vector ID (0-indexed position) to original Document ID
     std::vector<int> vectorIdToDocId_;
+    mutable std::mutex mutex_;
 };

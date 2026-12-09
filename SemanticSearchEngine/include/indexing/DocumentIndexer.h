@@ -4,6 +4,7 @@
 #include <string>
 #include <unordered_set>
 #include <unordered_map>
+#include <mutex>
 #include "models/Document.h"
 
 class DocumentIndexer
@@ -26,6 +27,9 @@ public:
     // Returns a list of all indexed documents.
     const std::vector<Document>& getAllDocuments() const;
 
+    // Removes a single document from the index.
+    bool removeDocument(int id);
+
     // Returns the total number of indexed documents.
     size_t documentCount() const;
 
@@ -37,4 +41,5 @@ private:
     std::unordered_set<std::string> indexedPaths_;
     std::unordered_map<int, size_t> idToIndexMap_; // Maps document ID to its position in the documents_ vector
     int nextId_ = 1;
+    mutable std::mutex mutex_;
 };

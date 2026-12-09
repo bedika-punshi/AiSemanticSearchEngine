@@ -12,6 +12,7 @@ FaissIndex::~FaissIndex() = default;
 
 bool FaissIndex::initialize(int embeddingDimension)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     dimension_ = embeddingDimension;
     // IndexFlatIP compares inner products (equivalent to Cosine Similarity for normalized vectors)
     index_ = std::make_unique<faiss::IndexFlatIP>(dimension_);
@@ -22,6 +23,7 @@ bool FaissIndex::initialize(int embeddingDimension)
 
 bool FaissIndex::addDocumentEmbedding(int documentId, const std::vector<float>& embedding)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!index_)
     {
         std::cerr << "Error: FAISS index is not initialized." << std::endl;
@@ -56,14 +58,19 @@ void FaissIndex::addDocumentEmbeddings(
         throw std::runtime_error("Error: Documents and embeddings count mismatch.");
     }
 
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!index_) return;
+
     for (size_t i = 0; i < documents.size(); ++i)
     {
-        addDocumentEmbedding(documents[i].id, embeddings[i]);
+        index_->add(1, embeddings[i].data());
+        vectorIdToDocId_.push_back(documents[i].id);
     }
 }
 
 std::vector<int> FaissIndex::search(const std::vector<float>& queryEmbedding, int topK)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!index_)
     {
         std::cerr << "Error: FAISS index is not initialized." << std::endl;
@@ -76,12 +83,13 @@ std::vector<int> FaissIndex::search(const std::vector<float>& queryEmbedding, in
         return {};
     }
 
-    if (totalVectors() == 0)
+    int ntotal = static_cast<int>(index_->ntotal);
+    if (ntotal == 0)
     {
         return {};
     }
 
-    int actualK = std::min(topK, totalVectors());
+    int actualK = std::min(topK, ntotal);
     std::vector<float> distances(actualK);
     std::vector<faiss::idx_t> indices(actualK);
 
@@ -104,6 +112,7 @@ std::vector<int> FaissIndex::search(const std::vector<float>& queryEmbedding, in
 
 std::vector<FaissSearchResult> FaissIndex::searchDetailed(const std::vector<float>& queryEmbedding, int topK)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!index_)
     {
         std::cerr << "Error: FAISS index is not initialized." << std::endl;
@@ -116,12 +125,13 @@ std::vector<FaissSearchResult> FaissIndex::searchDetailed(const std::vector<floa
         return {};
     }
 
-    if (totalVectors() == 0)
+    int ntotal = static_cast<int>(index_->ntotal);
+    if (ntotal == 0)
     {
         return {};
     }
 
-    int actualK = std::min(topK, totalVectors());
+    int actualK = std::min(topK, ntotal);
     std::vector<float> distances(actualK);
     std::vector<faiss::idx_t> indices(actualK);
 
@@ -148,12 +158,14 @@ std::vector<FaissSearchResult> FaissIndex::searchDetailed(const std::vector<floa
 
 int FaissIndex::totalVectors() const
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!index_) return 0;
     return static_cast<int>(index_->ntotal);
 }
 
 void FaissIndex::saveIndex(const std::string& filePath)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!index_)
     {
         throw std::runtime_error("Error: Cannot save uninitialized FAISS index.");
@@ -183,6 +195,7 @@ void FaissIndex::saveIndex(const std::string& filePath)
 
 void FaissIndex::loadIndex(const std::string& filePath)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     // Load FAISS raw index
     faiss::Index* rawIndex = faiss::read_index(filePath.c_str());
     if (!rawIndex)
@@ -210,4 +223,16 @@ void FaissIndex::loadIndex(const std::string& filePath)
     }
     mapFile.close();
     std::cout << "Successfully loaded FAISS index from: " << filePath << std::endl;
+}
+
+void FaissIndex::removeDocumentMapping(int documentId)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& mappedId : vectorIdToDocId_)
+    {
+        if (mappedId == documentId)
+        {
+            mappedId = -1;
+        }
+    }
 }

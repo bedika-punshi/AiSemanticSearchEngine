@@ -156,6 +156,13 @@ export default function Dashboard() {
               <span style={{ color: 'var(--text-muted)' }}>ONNX Embedding Model</span>
               <span style={{ color: 'var(--success)', fontWeight: 600 }}>Loaded (384 Dimensions)</span>
             </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '12px', borderBottom: '1px solid var(--panel-border)' }}>
+              <span style={{ color: 'var(--text-muted)' }}>Directory Monitor</span>
+              <span style={{ 
+                color: health?.indexingStatus === 'Idle' ? 'var(--text-muted)' : 'var(--secondary-accent)',
+                fontWeight: 600 
+              }}>{health?.indexingStatus || 'Idle'}</span>
+            </div>
           </div>
         </div>
       </div>

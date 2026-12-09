@@ -172,7 +172,8 @@ bool DatabaseManager::createTables()
         "  tags TEXT,"
         "  file_size BIGINT,"
         "  created_at TIMESTAMP,"
-        "  indexed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"
+        "  indexed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,"
+        "  checksum TEXT"
         ");";
 
     PGresult* res = PQexec(conn_, createDocumentsTable);
@@ -183,6 +184,14 @@ bool DatabaseManager::createTables()
         return false;
     }
     PQclear(res);
+
+    // Alter table to add checksum dynamically if missing in pre-existing database
+    const char* alterTableQuery = "ALTER TABLE documents ADD COLUMN IF NOT EXISTS checksum TEXT;";
+    PGresult* alterRes = PQexec(conn_, alterTableQuery);
+    if (alterRes)
+    {
+        PQclear(alterRes);
+    }
 
     const char* createHistoryTable =
         "CREATE TABLE IF NOT EXISTS search_history ("
@@ -211,14 +220,14 @@ bool DatabaseManager::insertDocument(const Document& doc)
         return false;
     }
 
-    const char* stmtName = "insert_doc";
+    const char* stmtName = "insert_doc_v2";
     if (preparedStatements_.find(stmtName) == preparedStatements_.end())
     {
         const char* query =
-            "INSERT INTO documents (document_id, title, file_path, file_type, author, category, tags, file_size, created_at) "
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CAST($9 AS TIMESTAMP)) "
+            "INSERT INTO documents (document_id, title, file_path, file_type, author, category, tags, file_size, created_at, checksum) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CAST($9 AS TIMESTAMP), $10) "
             "ON CONFLICT (document_id) DO NOTHING;";
-        PGresult* prepRes = PQprepare(conn_, stmtName, query, 9, nullptr);
+        PGresult* prepRes = PQprepare(conn_, stmtName, query, 10, nullptr);
         if (PQresultStatus(prepRes) != PGRES_COMMAND_OK)
         {
             std::cerr << "Error preparing statement " << stmtName << ": " << PQerrorMessage(conn_) << std::endl;
@@ -232,7 +241,20 @@ bool DatabaseManager::insertDocument(const Document& doc)
     std::string idStr = std::to_string(doc.id);
     std::string sizeStr = std::to_string(doc.fileSize);
 
-    const char* paramValues[9] = {
+    std::string chk = doc.checksum;
+    if (chk.empty() && !doc.content.empty())
+    {
+        unsigned long hash = 5381;
+        for (char c : doc.content)
+        {
+            hash = ((hash << 5) + hash) + c;
+        }
+        std::stringstream ss;
+        ss << std::hex << hash;
+        chk = ss.str();
+    }
+
+    const char* paramValues[10] = {
         idStr.c_str(),
         doc.title.c_str(),
         doc.filePath.c_str(),
@@ -241,10 +263,11 @@ bool DatabaseManager::insertDocument(const Document& doc)
         doc.category.c_str(),
         doc.tags.c_str(),
         sizeStr.c_str(),
-        doc.createdAt.c_str()
+        doc.createdAt.c_str(),
+        chk.c_str()
     };
 
-    PGresult* res = PQexecPrepared(conn_, stmtName, 9, paramValues, nullptr, nullptr, 0);
+    PGresult* res = PQexecPrepared(conn_, stmtName, 10, paramValues, nullptr, nullptr, 0);
 
     if (PQresultStatus(res) != PGRES_COMMAND_OK)
     {
@@ -700,4 +723,35 @@ std::pair<int, double> DatabaseManager::getSearchStats()
 
     PQclear(res);
     return {totalQueries, avgResultCount};
+}
+
+bool DatabaseManager::documentExistsByChecksum(const std::string& checksum)
+{
+    if (!isConnected_ || !conn_ || checksum.empty()) return false;
+
+    const char* stmtName = "check_checksum";
+    if (preparedStatements_.find(stmtName) == preparedStatements_.end())
+    {
+        const char* query = "SELECT 1 FROM documents WHERE checksum = $1 LIMIT 1;";
+        PGresult* prepRes = PQprepare(conn_, stmtName, query, 1, nullptr);
+        if (PQresultStatus(prepRes) != PGRES_COMMAND_OK)
+        {
+            std::cerr << "Error preparing statement " << stmtName << ": " << PQerrorMessage(conn_) << std::endl;
+            PQclear(prepRes);
+            return false;
+        }
+        PQclear(prepRes);
+        preparedStatements_.insert(stmtName);
+    }
+
+    const char* paramValues[1] = { checksum.c_str() };
+    PGresult* res = PQexecPrepared(conn_, stmtName, 1, paramValues, nullptr, nullptr, 0);
+
+    bool exists = false;
+    if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) > 0)
+    {
+        exists = true;
+    }
+    PQclear(res);
+    return exists;
 }

@@ -1,11 +1,17 @@
 #include "api/ApiServer.h"
 #include "search/QueryParser.h"
 #include "search/HybridSearchEngine.h"
+#include "parser/DocumentParser.h"
+#include "monitor/DirectoryMonitor.h"
 #include <crow.h>
+#include <crow/multipart.h>
 #include <iostream>
 #include <vector>
 #include <string>
 #include <iomanip>
+#include <fstream>
+#include <sstream>
+#include <filesystem>
 
 // Wrapper class to isolate Crow headers from ApiServer.h
 class CrowAppWrapper
@@ -18,9 +24,11 @@ ApiServer::ApiServer(
     DatabaseManager& dbManager,
     FaissIndex& faissIndex,
     DocumentIndexer& indexer,
-    EmbeddingGenerator& generator
+    EmbeddingGenerator& generator,
+    const std::string& faissPath,
+    DirectoryMonitor* monitor
 )
-    : dbManager_(dbManager), faissIndex_(faissIndex), indexer_(indexer), generator_(generator)
+    : dbManager_(dbManager), faissIndex_(faissIndex), indexer_(indexer), generator_(generator), faissPath_(faissPath), monitor_(monitor)
 {
 }
 
@@ -64,6 +72,14 @@ void ApiServer::start(int port)
         response["database"] = dbManager_.isConnected() ? "Connected" : "Disconnected";
         response["faiss"] = (faissIndex_.totalVectors() >= 0) ? "Loaded" : "Not Loaded";
         response["indexedDocuments"] = indexer_.documentCount();
+        if (monitor_)
+        {
+            response["indexingStatus"] = monitor_->getIndexingStatus();
+        }
+        else
+        {
+            response["indexingStatus"] = "Not Monitored";
+        }
         return crow::response(200, response);
     });
 
@@ -142,6 +158,181 @@ void ApiServer::start(int port)
         }
 
         return crow::response(200, crow::json::wvalue(docsJson));
+    });
+
+    // 4b. POST /documents (Dynamic Document Ingestion)
+    CROW_ROUTE(wrapper->app, "/documents").methods(crow::HTTPMethod::POST)
+    ([this](const crow::request& req) {
+        crow::multipart::message msg(req);
+
+        std::cout << "Multipart parts received: " << msg.parts.size() << std::endl;
+        for (const auto& part : msg.parts)
+        {
+            std::cout << "--- PART HEADERS ---" << std::endl;
+            for (const auto& h : part.headers)
+            {
+                std::cout << h.first << " => " << h.second.value << std::endl;
+                for (const auto& p : h.second.params)
+                {
+                    std::cout << "  Param: " << p.first << " => " << p.second << std::endl;
+                }
+            }
+        }
+
+        std::string author = "Unknown";
+        std::string category = "General";
+        std::string tags = "";
+
+        // First find standard metadata text fields if present
+        for (const auto& part : msg.parts)
+        {
+            auto cdHeader = part.get_header_object("Content-Disposition");
+            if (!cdHeader.value.empty())
+            {
+                auto nameIt = cdHeader.params.find("name");
+                if (nameIt != cdHeader.params.end())
+                {
+                    std::string fieldName = nameIt->second;
+                    if (fieldName == "author") author = part.body;
+                    else if (fieldName == "category") category = part.body;
+                    else if (fieldName == "tags") tags = part.body;
+                }
+            }
+        }
+
+        std::vector<crow::json::wvalue> uploadedList;
+        std::vector<crow::json::wvalue> skippedList;
+        std::vector<crow::json::wvalue> failedList;
+
+        // Process files
+        for (const auto& part : msg.parts)
+        {
+            auto cdHeader = part.get_header_object("Content-Disposition");
+            if (cdHeader.value.empty()) continue;
+
+            auto fnIt = cdHeader.params.find("filename");
+            if (fnIt == cdHeader.params.end()) continue; // Not a file part
+
+            std::string filename = fnIt->second;
+            if (filename.empty()) continue;
+
+            // Supported extension verification
+            std::string extension = "";
+            size_t dotPos = filename.find_last_of('.');
+            if (dotPos != std::string::npos)
+            {
+                extension = filename.substr(dotPos);
+            }
+
+            // Convert to lowercase
+            std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
+                return std::tolower(c);
+            });
+
+            if (extension != ".txt" && extension != ".pdf" && extension != ".docx" &&
+                extension != ".md" && extension != ".html" && extension != ".htm" &&
+                extension != ".csv" && extension != ".cpp" && extension != ".c" &&
+                extension != ".h" && extension != ".hpp" && extension != ".java" &&
+                extension != ".py" && extension != ".js" && extension != ".ts" &&
+                extension != ".json" && extension != ".xml")
+            {
+                crow::json::wvalue failedDoc;
+                failedDoc["filename"] = filename;
+                failedDoc["status"] = "Unsupported file type.";
+                failedList.push_back(std::move(failedDoc));
+                continue;
+            }
+
+            // Write temporary/destination file to document ingestion folder
+            std::string destPath = "../data/documents/" + filename;
+            std::ofstream outFile(destPath, std::ios::binary);
+            if (!outFile)
+            {
+                crow::json::wvalue failedDoc;
+                failedDoc["filename"] = filename;
+                failedDoc["status"] = "Failed to write file to disk.";
+                failedList.push_back(std::move(failedDoc));
+                continue;
+            }
+            outFile << part.body;
+            outFile.close();
+
+            // Calculate content checksum to prevent duplicate indexing
+            unsigned long hash = 5381;
+            for (char c : part.body)
+            {
+                hash = ((hash << 5) + hash) + c;
+            }
+            std::stringstream ss;
+            ss << std::hex << hash;
+            std::string checksum = ss.str();
+
+            if (dbManager_.isConnected() && dbManager_.documentExistsByChecksum(checksum))
+            {
+                crow::json::wvalue skippedDoc;
+                skippedDoc["filename"] = filename;
+                skippedDoc["status"] = "duplicate (checksum match)";
+                skippedList.push_back(std::move(skippedDoc));
+                // Remove temporary file
+                std::filesystem::remove(destPath);
+                continue;
+            }
+
+            // Parse document content
+            DocumentParser parser;
+            Document doc = parser.parse(destPath);
+            if (doc.content.empty() || doc.content == "Error opening file" || doc.content == "Format not supported")
+            {
+                crow::json::wvalue failedDoc;
+                failedDoc["filename"] = filename;
+                failedDoc["status"] = "Failed to parse document text content.";
+                failedList.push_back(std::move(failedDoc));
+                // Remove temporary file
+                std::filesystem::remove(destPath);
+                continue;
+            }
+
+            // Generate unique document ID
+            int newDocId = indexer_.documentCount() + 1;
+            doc.id = newDocId;
+            doc.author = author;
+            doc.category = category;
+            doc.tags = tags;
+            doc.checksum = checksum;
+
+            // Generate Embedding Vector
+            std::vector<float> embedding = generator_.generateEmbedding(doc.content);
+
+            // Add Vector to FAISS in memory
+            faissIndex_.addDocumentEmbedding(newDocId, embedding);
+
+            // Persist updated FAISS index to file
+            if (!faissPath_.empty())
+            {
+                faissIndex_.saveIndex(faissPath_);
+            }
+
+            // Store in Postgres and DocumentIndexer memory
+            indexer_.addDocument(doc);
+            if (dbManager_.isConnected())
+            {
+                dbManager_.insertDocument(doc);
+            }
+
+            crow::json::wvalue uploadedDoc;
+            uploadedDoc["filename"] = filename;
+            uploadedDoc["documentId"] = newDocId;
+            uploadedDoc["status"] = "indexed";
+            uploadedList.push_back(std::move(uploadedDoc));
+        }
+
+        crow::json::wvalue response;
+        response["status"] = "success";
+        response["uploaded"] = std::move(uploadedList);
+        response["skipped"] = std::move(skippedList);
+        response["failed"] = std::move(failedList);
+
+        return crow::response(200, response);
     });
 
     // 5. GET /documents/<id>
@@ -236,6 +427,7 @@ void ApiServer::start(int port)
     std::cout << "GET /health" << std::endl;
     std::cout << "GET /search" << std::endl;
     std::cout << "GET /documents" << std::endl;
+    std::cout << "POST /documents" << std::endl;
     std::cout << "GET /documents/<id>" << std::endl;
     std::cout << "GET /history" << std::endl;
     std::cout << "GET /stats\n" << std::endl;
