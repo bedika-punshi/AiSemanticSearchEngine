@@ -197,7 +197,7 @@ void DirectoryMonitor::handleFileAddition(const std::string& filePath)
         doc.id = newDocId;
 
         // Generate embedding
-        std::vector<float> embedding = generator_.generateEmbedding(doc.content);
+        std::vector<float> embedding = generator_.embed(doc.content);
 
         // Add to FAISS and persist
         faissIndex_.addDocumentEmbedding(newDocId, embedding);
@@ -290,7 +290,7 @@ void DirectoryMonitor::handleFileModification(const std::string& filePath)
         int newDocId = indexer_.documentCount() + 1;
         doc.id = newDocId;
 
-        std::vector<float> embedding = generator_.generateEmbedding(doc.content);
+        std::vector<float> embedding = generator_.embed(doc.content);
         faissIndex_.addDocumentEmbedding(newDocId, embedding);
         if (!faissPath_.empty())
         {

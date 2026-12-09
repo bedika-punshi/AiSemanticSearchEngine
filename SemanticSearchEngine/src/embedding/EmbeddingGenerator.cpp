@@ -1,170 +1,167 @@
 #include "embedding/EmbeddingGenerator.h"
-#include <iostream>
-#include <numeric>
+
+#include <onnxruntime_cxx_api.h>
+
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <numeric>
+#include <stdexcept>
 
-EmbeddingGenerator::EmbeddingGenerator()
-    : isModelLoaded_(false)
-{
-}
+EmbeddingGenerator::EmbeddingGenerator() = default;
 
-bool EmbeddingGenerator::loadModel(const std::string& modelPath, const std::string& vocabPath)
+EmbeddingGenerator::~EmbeddingGenerator() = default;
+
+void EmbeddingGenerator::load(const std::string& modelPath, const std::string& vocabPath,
+                              const EmbeddingOptions& options)
 {
+    if (options.maxSeqLen < 3) throw std::invalid_argument("maxSeqLen must be >= 3");
+    if (options.batchSize < 1) throw std::invalid_argument("batchSize must be >= 1");
+    options_ = options;
+
+    if (!tokenizer_.loadVocab(vocabPath)) throw std::runtime_error("cannot load vocabulary: " + vocabPath);
+
+    env_ = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "sse-embedding");
+    Ort::SessionOptions so;
+    if (options.intraOpThreads > 0) so.SetIntraOpNumThreads(options.intraOpThreads);
+    if (options.interOpThreads > 0) so.SetInterOpNumThreads(options.interOpThreads);
+    so.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
     try
     {
-        // Initialize ONNX Runtime Env
-        env_ = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "EmbeddingGenerator");
-
-        // Session Options
-        Ort::SessionOptions sessionOptions;
-        sessionOptions.SetIntraOpNumThreads(1);
-        sessionOptions.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-
-        // Load Session
-        session_ = std::make_unique<Ort::Session>(*env_, modelPath.c_str(), sessionOptions);
-
-        // Load Vocab in Tokenizer
-        if (!tokenizer_.loadVocab(vocabPath))
-        {
-            std::cerr << "Error: Failed to load vocabulary file: " << vocabPath << std::endl;
-            return false;
-        }
-
-        isModelLoaded_ = true;
-        return true;
+        session_ = std::make_unique<Ort::Session>(*env_, modelPath.c_str(), so);
     }
-    catch (const std::exception& e)
+    catch (const Ort::Exception& e)
     {
-        std::cerr << "Error: Failed to load ONNX model: " << e.what() << std::endl;
-        return false;
+        throw std::runtime_error("cannot load ONNX model " + modelPath + ": " + e.what());
+    }
+
+    // Discover inputs/outputs instead of assuming a fixed signature.
+    Ort::AllocatorWithDefaultOptions alloc;
+    hasTokenTypeIds_ = false;
+    bool hasIds = false, hasMask = false;
+    for (size_t i = 0; i < session_->GetInputCount(); ++i)
+    {
+        const std::string name = session_->GetInputNameAllocated(i, alloc).get();
+        if (name == "token_type_ids") hasTokenTypeIds_ = true;
+        if (name == "input_ids") hasIds = true;
+        if (name == "attention_mask") hasMask = true;
+    }
+    if (!hasIds || !hasMask) throw std::runtime_error("model must have input_ids and attention_mask inputs");
+    outputName_ = session_->GetOutputNameAllocated(0, alloc).get();
+    for (size_t i = 0; i < session_->GetOutputCount(); ++i)
+    {
+        const std::string name = session_->GetOutputNameAllocated(i, alloc).get();
+        if (name == "last_hidden_state") outputName_ = name;
+    }
+    const auto shape = session_->GetOutputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
+    dimension_ = shape.size() == 3 && shape[2] > 0 ? static_cast<int>(shape[2]) : 0;
+    if (dimension_ == 0)
+    {
+        // Dynamic hidden size: run once to find it.
+        dimension_ = static_cast<int>(embedBatch({"probe"}).front().size());
     }
 }
 
-std::vector<float> EmbeddingGenerator::generateEmbedding(const std::string& text)
+void EmbeddingGenerator::runBatch(const std::vector<const Tokenizer::Encoding*>& batch,
+                                  std::vector<std::vector<float>*>& outputs) const
 {
-    if (!isModelLoaded_)
+    const size_t b = batch.size();
+    size_t seq = 0;
+    for (const auto* e : batch) seq = std::max(seq, e->inputIds.size());
+    if (options_.padToMaxSeqLen) seq = options_.maxSeqLen;
+
+    // Dynamic padding: only up to the longest sequence in this batch.
+    std::vector<int64_t> ids(b * seq, tokenizer_.padId());
+    std::vector<int64_t> mask(b * seq, 0);
+    std::vector<int64_t> types(b * seq, 0);
+    for (size_t r = 0; r < b; ++r)
     {
-        std::cerr << "Error: Model not loaded." << std::endl;
-        return {};
+        std::copy(batch[r]->inputIds.begin(), batch[r]->inputIds.end(), ids.begin() + r * seq);
+        std::fill_n(mask.begin() + r * seq, batch[r]->inputIds.size(), 1);
     }
 
-    size_t maxLength = 256;
-    std::vector<int64_t> inputIds;
-    std::vector<int64_t> attentionMask;
-    std::vector<int64_t> tokenTypeIds;
+    const std::array<int64_t, 2> shape{static_cast<int64_t>(b), static_cast<int64_t>(seq)};
+    const Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    std::vector<Ort::Value> inputs;
+    std::vector<const char*> names;
+    inputs.push_back(Ort::Value::CreateTensor<int64_t>(mem, ids.data(), ids.size(), shape.data(), shape.size()));
+    names.push_back("input_ids");
+    inputs.push_back(Ort::Value::CreateTensor<int64_t>(mem, mask.data(), mask.size(), shape.data(), shape.size()));
+    names.push_back("attention_mask");
+    if (hasTokenTypeIds_)
+    {
+        inputs.push_back(Ort::Value::CreateTensor<int64_t>(mem, types.data(), types.size(), shape.data(), shape.size()));
+        names.push_back("token_type_ids");
+    }
+    const char* outName = outputName_.c_str();
 
-    // 1. Tokenize the input text, then pad to maxLength
-    Tokenizer::Encoding enc = tokenizer_.encode(text, maxLength);
-    inputIds = std::move(enc.inputIds);
-    attentionMask = std::move(enc.attentionMask);
-    tokenTypeIds = std::move(enc.tokenTypeIds);
-    inputIds.resize(maxLength, tokenizer_.padId());
-    attentionMask.resize(maxLength, 0);
-    tokenTypeIds.resize(maxLength, 0);
-
-    // 2. Prepare ONNX Runtime input tensors
-    std::vector<int64_t> inputShape = {1, static_cast<int64_t>(maxLength)};
-    Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-
-    Ort::Value inputIdsTensor = Ort::Value::CreateTensor<int64_t>(
-        memoryInfo, inputIds.data(), inputIds.size(), inputShape.data(), inputShape.size());
-
-    Ort::Value attentionMaskTensor = Ort::Value::CreateTensor<int64_t>(
-        memoryInfo, attentionMask.data(), attentionMask.size(), inputShape.data(), inputShape.size());
-
-    Ort::Value tokenTypeIdsTensor = Ort::Value::CreateTensor<int64_t>(
-        memoryInfo, tokenTypeIds.data(), tokenTypeIds.size(), inputShape.data(), inputShape.size());
-
-    // 3. Collect inputs and execute
-    std::vector<Ort::Value> inputTensors;
-    inputTensors.push_back(std::move(inputIdsTensor));
-    inputTensors.push_back(std::move(attentionMaskTensor));
-    inputTensors.push_back(std::move(tokenTypeIdsTensor));
-
-    // Input/output names expected by Sentence Transformers MiniLM ONNX
-    const char* inputNames[] = {"input_ids", "attention_mask", "token_type_ids"};
-    const char* outputNames[] = {"last_hidden_state"};
-
+    std::vector<Ort::Value> out;
     try
     {
-        auto outputTensors = session_->Run(
-            Ort::RunOptions{nullptr},
-            inputNames,
-            inputTensors.data(),
-            inputTensors.size(),
-            outputNames,
-            1
-        );
-
-        // 4. Retrieve outputs and perform mean pooling
-        Ort::Value& outputTensor = outputTensors[0];
-        float* rawData = outputTensor.GetTensorMutableData<float>();
-        auto tensorInfo = outputTensor.GetTensorTypeAndShapeInfo();
-        auto shape = tensorInfo.GetShape();
-
-        // Shape is expected to be [batch_size, sequence_length, hidden_dim] -> [1, 256, 384]
-        int64_t seqLen = shape[1];
-        int64_t hiddenDim = shape[2];
-
-        std::vector<float> meanEmbedding(hiddenDim, 0.0f);
-        float validTokenCount = 0.0f;
-
-        for (int64_t i = 0; i < seqLen; ++i)
-        {
-            float maskValue = static_cast<float>(attentionMask[i]);
-            if (maskValue > 0.0f)
-            {
-                validTokenCount += 1.0f;
-                for (int64_t d = 0; d < hiddenDim; ++d)
-                {
-                    size_t flatIndex = i * hiddenDim + d;
-                    meanEmbedding[d] += rawData[flatIndex];
-                }
-            }
-        }
-
-        // Divide by active tokens to get mean
-        if (validTokenCount > 0.0f)
-        {
-            for (int64_t d = 0; d < hiddenDim; ++d)
-            {
-                meanEmbedding[d] /= validTokenCount;
-            }
-        }
-
-        // 5. L2 Normalization
-        float l2Norm = 0.0f;
-        for (float val : meanEmbedding)
-        {
-            l2Norm += val * val;
-        }
-        l2Norm = std::sqrt(l2Norm);
-
-        if (l2Norm > 0.0f)
-        {
-            for (int64_t d = 0; d < hiddenDim; ++d)
-            {
-                meanEmbedding[d] /= l2Norm;
-            }
-        }
-
-        return meanEmbedding;
+        out = session_->Run(Ort::RunOptions{nullptr}, names.data(), inputs.data(), inputs.size(), &outName, 1);
     }
-    catch (const std::exception& e)
+    catch (const Ort::Exception& e)
     {
-        std::cerr << "Error: ONNX inference failed: " << e.what() << std::endl;
-        return {};
+        throw std::runtime_error(std::string("ONNX inference failed: ") + e.what());
+    }
+    runCalls_.fetch_add(1, std::memory_order_relaxed);
+
+    const float* hidden = out[0].GetTensorData<float>();
+    const auto oshape = out[0].GetTensorTypeAndShapeInfo().GetShape();
+    if (oshape.size() != 3 || static_cast<size_t>(oshape[0]) != b || static_cast<size_t>(oshape[1]) != seq)
+        throw std::runtime_error("unexpected ONNX output shape");
+    const size_t dim = static_cast<size_t>(oshape[2]);
+
+    for (size_t r = 0; r < b; ++r)
+    {
+        std::vector<float>& emb = *outputs[r];
+        emb.assign(dim, 0.0f);
+        const size_t valid = batch[r]->inputIds.size();
+        for (size_t t = 0; t < valid; ++t)
+        {
+            const float* row = hidden + (r * seq + t) * dim;
+            for (size_t d = 0; d < dim; ++d) emb[d] += row[d];
+        }
+        float norm = 0.0f;
+        for (size_t d = 0; d < dim; ++d)
+        {
+            emb[d] /= static_cast<float>(valid);
+            norm += emb[d] * emb[d];
+        }
+        norm = std::sqrt(norm);
+        if (norm > 0.0f)
+            for (float& v : emb) v /= norm;
     }
 }
 
-std::vector<std::vector<float>> EmbeddingGenerator::generateEmbeddings(
-    const std::vector<Document>& documents)
+std::vector<std::vector<float>> EmbeddingGenerator::embedBatch(const std::vector<std::string>& texts) const
 {
-    std::vector<std::vector<float>> results;
-    results.reserve(documents.size());
-    for (const auto& doc : documents)
+    if (!session_) throw std::logic_error("EmbeddingGenerator used before load()");
+    std::vector<std::vector<float>> results(texts.size());
+    if (texts.empty()) return results;
+
+    std::vector<Tokenizer::Encoding> encodings;
+    encodings.reserve(texts.size());
+    for (const auto& t : texts) encodings.push_back(tokenizer_.encode(t, options_.maxSeqLen));
+
+    // Sort by length so each batch needs little padding.
+    std::vector<size_t> order(texts.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return encodings[a].inputIds.size() < encodings[b].inputIds.size();
+    });
+
+    for (size_t start = 0; start < order.size(); start += options_.batchSize)
     {
-        results.push_back(generateEmbedding(doc.content));
+        const size_t end = std::min(order.size(), start + options_.batchSize);
+        std::vector<const Tokenizer::Encoding*> batch;
+        std::vector<std::vector<float>*> outs;
+        for (size_t k = start; k < end; ++k)
+        {
+            batch.push_back(&encodings[order[k]]);
+            outs.push_back(&results[order[k]]);
+        }
+        runBatch(batch, outs);
     }
     return results;
 }

@@ -97,18 +97,21 @@ int main(int argc, char* argv[])
 
         // 5. Load embedding model
         std::cout << "Loading ONNX model and tokenizer vocabulary..." << std::endl;
-        if (!generator.loadModel(modelPath, vocabPath))
-        {
-            std::cerr << "Fatal Error: Failed to load model or vocabulary!" << std::endl;
-            return 1;
-        }
+        EmbeddingOptions embeddingOptions;
+        embeddingOptions.maxSeqLen = static_cast<std::size_t>(config.maxSeqLen);
+        embeddingOptions.batchSize = static_cast<std::size_t>(config.embedBatchSize);
+        embeddingOptions.intraOpThreads = config.ortIntraOpThreads;
+        embeddingOptions.interOpThreads = config.ortInterOpThreads;
+        generator.load(modelPath, vocabPath, embeddingOptions);
         std::cout << "ONNX model loaded successfully." << std::endl;
         std::cout << "----------------------------------------" << std::endl;
 
         // 6. Generate embeddings for all documents
         std::cout << "Generating vector embeddings for documents..." << std::endl;
         const auto& indexedDocs = indexer.getAllDocuments();
-        std::vector<std::vector<float>> embeddings = generator.generateEmbeddings(indexedDocs);
+        std::vector<std::string> texts;
+        for (const auto& d : indexedDocs) texts.push_back(d.content);
+        std::vector<std::vector<float>> embeddings = generator.embedBatch(texts);
 
         // 7. Initialize FAISS index
         std::cout << "----------------------------------------" << std::endl;

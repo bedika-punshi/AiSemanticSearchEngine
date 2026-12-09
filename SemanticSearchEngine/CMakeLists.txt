@@ -105,3 +105,7 @@ if(SSE_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
+
+add_executable(embed_bench tools/embed_bench.cpp)
+target_link_libraries(embed_bench PRIVATE sse_core)
+set_target_properties(embed_bench PROPERTIES BUILD_RPATH "${SSE_RUNTIME_LIB_DIRS}")

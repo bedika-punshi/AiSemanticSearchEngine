@@ -42,7 +42,7 @@ std::vector<SearchResult> SearchEngine::search(const std::string& query, int top
     }
 
     // 1. Generate semantic embedding for the query string
-    std::vector<float> queryEmbedding = generator_.generateEmbedding(query);
+    std::vector<float> queryEmbedding = generator_.embed(query);
     if (queryEmbedding.empty())
     {
         std::cerr << "Error: Failed to generate query embedding." << std::endl;

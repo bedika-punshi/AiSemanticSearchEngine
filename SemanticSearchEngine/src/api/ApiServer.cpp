@@ -300,7 +300,7 @@ void ApiServer::start(int port)
             doc.checksum = checksum;
 
             // Generate Embedding Vector
-            std::vector<float> embedding = generator_.generateEmbedding(doc.content);
+            std::vector<float> embedding = generator_.embed(doc.content);
 
             // Add Vector to FAISS in memory
             faissIndex_.addDocumentEmbedding(newDocId, embedding);

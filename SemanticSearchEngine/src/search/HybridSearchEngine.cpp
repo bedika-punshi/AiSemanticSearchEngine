@@ -36,7 +36,7 @@ std::vector<SearchResult> HybridSearchEngine::search(const SearchQuery& query, i
         std::cout << "Executing Semantic Search...\n" << std::endl;
 
         // Generate embedding for query
-        std::vector<float> queryEmbedding = generator_.generateEmbedding(query.semanticQuery);
+        std::vector<float> queryEmbedding = generator_.embed(query.semanticQuery);
         if (!queryEmbedding.empty())
         {
             // Search FAISS Index with details
