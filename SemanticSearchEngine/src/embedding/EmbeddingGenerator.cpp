@@ -53,8 +53,14 @@ std::vector<float> EmbeddingGenerator::generateEmbedding(const std::string& text
     std::vector<int64_t> attentionMask;
     std::vector<int64_t> tokenTypeIds;
 
-    // 1. Tokenize the input text
-    tokenizer_.tokenize(text, inputIds, attentionMask, tokenTypeIds, maxLength);
+    // 1. Tokenize the input text, then pad to maxLength
+    Tokenizer::Encoding enc = tokenizer_.encode(text, maxLength);
+    inputIds = std::move(enc.inputIds);
+    attentionMask = std::move(enc.attentionMask);
+    tokenTypeIds = std::move(enc.tokenTypeIds);
+    inputIds.resize(maxLength, tokenizer_.padId());
+    attentionMask.resize(maxLength, 0);
+    tokenTypeIds.resize(maxLength, 0);
 
     // 2. Prepare ONNX Runtime input tensors
     std::vector<int64_t> inputShape = {1, static_cast<int64_t>(maxLength)};
