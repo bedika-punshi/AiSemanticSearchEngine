@@ -20,11 +20,17 @@ export const searchEngineService = {
     return response.data;
   },
 
-  // GET /search?q=<query>
-  search: async (query) => {
+  // GET /search?q=<query>&mode=hybrid|semantic|keyword&limit=&offset=
+  search: async (query, options = {}) => {
     const response = await api.get('/search', {
-      params: { q: query },
+      params: { q: query, ...options },
     });
+    return response.data;
+  },
+
+  // GET /autocomplete?q=<prefix>
+  autocomplete: async (prefix, limit = 8) => {
+    const response = await api.get('/autocomplete', { params: { q: prefix, limit } });
     return response.data;
   },
 
@@ -49,6 +55,24 @@ export const searchEngineService = {
   // GET /stats
   getStats: async () => {
     const response = await api.get('/stats');
+    return response.data;
+  },
+
+  // DELETE /documents/<id>
+  deleteDocument: async (id) => {
+    const response = await api.delete(`/documents/${id}`);
+    return response.data;
+  },
+
+  // POST /reindex?full=true|false (asynchronous; poll GET /reindex)
+  reindex: async (full = false) => {
+    const response = await api.post('/reindex', null, { params: { full } });
+    return response.data;
+  },
+
+  // GET /reindex
+  getReindexStatus: async () => {
+    const response = await api.get('/reindex');
     return response.data;
   },
 

@@ -45,7 +45,11 @@ Application::Application(Config config) : config_(std::move(config)), registry_(
     so.rrfK = config_.rrfK;
     search_ = std::make_unique<SearchService>(*db_, *index_, embedder_, so);
     // Any committed change to documents/chunks/vectors makes cached results stale.
-    manager_->addChangeListener([this](long long) { search_->invalidateResults(); });
+    autocomplete_ = std::make_unique<Autocomplete>(*db_);
+    manager_->addChangeListener([this](long long) {
+        search_->invalidateResults();
+        autocomplete_->markStale();
+    });
 }
 
 Application::~Application()

@@ -6,10 +6,12 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
 #include "app/Application.h"
+#include "metrics/Metrics.h"
 #include "indexing/Metadata.h"
 #include "indexing/Scanner.h"
 #include "monitor/FileWatcher.h"
@@ -231,19 +233,25 @@ std::string safeFileName(const std::string& raw, const ParserRegistry& registry)
 }
 } // namespace
 
-// Rejects bodies larger than MAX_REQUEST_BYTES by their Content-Length.
-// Note: Crow reads the whole body before middleware runs, so this bounds what the
-// handlers process, not what is received; the nginx proxy enforces the transport
-// limit (client_max_body_size) in the Docker setup.
-struct RequestLimit
+// Runs around every request:
+//  - rejects bodies larger than MAX_REQUEST_BYTES. Crow reads the whole body before
+//    middleware runs, so this bounds what handlers process, not what is received;
+//    the nginx proxy enforces the transport limit (client_max_body_size) in Docker.
+//  - records latency and status per route for /metrics,
+//  - adds the CORS header.
+struct ServerMiddleware
 {
     long long maxBytes = 0;
     std::string corsOrigin;
+    Metrics* metrics = nullptr;
+
     struct context
     {
+        std::chrono::steady_clock::time_point start;
     };
-    void before_handle(crow::request& req, crow::response& res, context&)
+    void before_handle(crow::request& req, crow::response& res, context& ctx)
     {
+        ctx.start = std::chrono::steady_clock::now();
         if (maxBytes > 0 && static_cast<long long>(req.body.size()) > maxBytes)
         {
             res = errorResponse(413, "payload_too_large",
@@ -251,9 +259,19 @@ struct RequestLimit
             res.end();
         }
     }
-    void after_handle(crow::request&, crow::response& res, context&)
+    void after_handle(crow::request& req, crow::response& res, context& ctx)
     {
         if (!corsOrigin.empty()) res.set_header("Access-Control-Allow-Origin", corsOrigin);
+        if (!metrics) return;
+        const double ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ctx.start).count();
+        static const std::set<std::string> known = {"",        "health", "search",  "documents", "history",
+                                                    "stats",   "reindex", "metrics", "autocomplete"};
+        const std::string path = req.url.substr(0, req.url.find('?'));
+        const std::string first = path.size() > 1 ? path.substr(1, path.find('/', 1) - 1) : "";
+        const std::string route =
+            known.count(first) ? Metrics::routeLabel(crow::method_name(req.method), path) : "unmatched";
+        metrics->record(route, res.code, ms);
     }
 };
 
@@ -261,7 +279,8 @@ struct ApiServer::Impl
 {
     Application& app;
     FileWatcher* watcher;
-    crow::App<RequestLimit> crow;
+    crow::App<ServerMiddleware> crow;
+    Metrics metrics;
 
     Impl(Application& a, FileWatcher* w) : app(a), watcher(w) {}
 
@@ -271,9 +290,10 @@ struct ApiServer::Impl
 
 ApiServer::ApiServer(Application& app, FileWatcher* watcher) : impl_(std::make_unique<Impl>(app, watcher))
 {
-    auto& mw = impl_->crow.get_middleware<RequestLimit>();
+    auto& mw = impl_->crow.get_middleware<ServerMiddleware>();
     mw.maxBytes = app.config().maxRequestBytes;
     mw.corsOrigin = app.config().corsOrigin;
+    mw.metrics = &impl_->metrics;
     impl_->routes();
 }
 
@@ -303,7 +323,8 @@ void ApiServer::Impl::routes()
                                        {"GET /", "GET /health", "GET /search?q=&mode=&limit=&offset=&nocache=",
                                         "GET /documents?limit=&offset=", "POST /documents (multipart upload)",
                                         "GET /documents/<id>", "DELETE /documents/<id>", "GET /history",
-                                        "GET /stats", "POST /reindex?full=", "GET /reindex"}}});
+                                        "GET /stats", "POST /reindex?full=", "GET /reindex", "GET /autocomplete?q=&limit=",
+                                        "GET /metrics[?format=json]"}}});
     });
 
     CROW_ROUTE(crow, "/health")
@@ -470,6 +491,59 @@ void ApiServer::Impl::routes()
                 return jsonResponse(200, body);
             });
         });
+
+    CROW_ROUTE(crow, "/autocomplete")
+    ([this](const crow::request& req) {
+        return guarded("/autocomplete", [&] {
+            const std::string q = param(req, "q").value_or("");
+            if (text::trim(q).empty()) throw ApiError(400, "missing_query", "Query parameter 'q' is required");
+            if (q.size() > 200) throw ApiError(400, "query_too_long", "q must be at most 200 characters");
+            const int limit = intParam(req, "limit", 8, 1, static_cast<int>(Trie::kTopK));
+            json arr = json::array();
+            for (const auto& s : app.autocomplete().suggest(q, static_cast<size_t>(limit)))
+                arr.push_back({{"text", s.text}, {"weight", s.weight}});
+            return jsonResponse(200, arr);
+        });
+    });
+
+    CROW_ROUTE(crow, "/metrics")
+    ([this](const crow::request& req) {
+        return guarded("/metrics", [&] {
+            const auto rc = app.search().resultCacheStats();
+            const auto ec = app.search().embeddingCacheStats();
+            if (param(req, "format").value_or("") == "json")
+            {
+                json routes = json::array();
+                for (const auto& r : metrics.summary())
+                {
+                    json statuses = json::object();
+                    for (const auto& [code, n] : r.byStatus) statuses[std::to_string(code)] = n;
+                    routes.push_back({{"route", r.route},
+                                      {"count", r.count},
+                                      {"errors", r.errors},
+                                      {"meanMs", r.count ? r.sumMs / static_cast<double>(r.count) : 0.0},
+                                      {"p50Ms", r.p50},
+                                      {"p95Ms", r.p95},
+                                      {"p99Ms", r.p99},
+                                      {"maxMs", r.max},
+                                      {"window", r.windowSize},
+                                      {"byStatus", statuses}});
+                }
+                return jsonResponse(200, json{{"routes", routes},
+                                              {"resultCache", cacheJson(rc)},
+                                              {"embeddingCache", cacheJson(ec)}});
+            }
+            crow::response r(200);
+            r.set_header("Content-Type", "text/plain; version=0.0.4");
+            r.body = metrics.prometheus({{"sse_result_cache_hit_rate", rc.hitRate()},
+                                         {"sse_result_cache_hits", static_cast<double>(rc.hits)},
+                                         {"sse_result_cache_misses", static_cast<double>(rc.misses)},
+                                         {"sse_embedding_cache_hit_rate", ec.hitRate()},
+                                         {"sse_vectors", static_cast<double>(app.index().size())},
+                                         {"sse_index_tombstones", static_cast<double>(app.index().tombstones())}});
+            return r;
+        });
+    });
 
     CROW_CATCHALL_ROUTE(crow)
     ([](const crow::request& req, crow::response& res) {

@@ -12,6 +12,7 @@
 #include "indexing/VectorIndex.h"
 #include "parser/DocumentParser.h"
 #include "parser/ParserRegistry.h"
+#include "search/Autocomplete.h"
 #include "search/SearchService.h"
 
 // Everything the server and the CLI commands share, built from one Config.
@@ -33,6 +34,7 @@ public:
     VectorIndex& index() { return *index_; }
     IndexManager& indexer() { return *manager_; }
     const SearchService& search() const { return *search_; }
+    Autocomplete& autocomplete() { return *autocomplete_; }
     const IndexLoadReport& indexLoadReport() const { return loadReport_; }
 
     std::string documentsRoot() const;
@@ -50,4 +52,5 @@ private:
     std::unique_ptr<VectorIndex> index_;
     std::unique_ptr<IndexManager> manager_;
     std::unique_ptr<SearchService> search_;
+    std::unique_ptr<Autocomplete> autocomplete_;
 };

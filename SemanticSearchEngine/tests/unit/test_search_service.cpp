@@ -3,6 +3,9 @@
 
 #include <filesystem>
 #include <fstream>
+#include <atomic>
+#include <set>
+#include <thread>
 
 #include "FakeEmbedder.h"
 #include "TestDb.h"
@@ -313,4 +316,47 @@ TEST_F(SearchServiceTest, FilterOnlyQueriesAreOrderedByRecency)
     EXPECT_EQ(fs::path(r.hits[0].document.filePath).filename(), "new.txt");
     EXPECT_EQ(fs::path(r.hits[1].document.filePath).filename(), "old.txt");
     EXPECT_EQ(r.hits[0].snippet, "New note.");
+}
+
+// VectorIndex takes a std::shared_mutex (shared for searches, exclusive for
+// add/remove/swap), so searches can run while the writer thread updates it.
+TEST_F(SearchServiceTest, SearchesRunSafelyDuringIndexing)
+{
+    for (int i = 0; i < 40; ++i)
+        write("bulk/f" + std::to_string(i) + ".txt", "File " + std::to_string(i) + " about concurrent indexing.");
+    SearchService s = service();
+    manager->addChangeListener([&](long long) { s.invalidateResults(); });
+    std::atomic<bool> done{false};
+    std::atomic<int> searches{0}, errors{0};
+    std::vector<std::thread> readers;
+    for (int t = 0; t < 4; ++t)
+        readers.emplace_back([&, t] {
+            while (!done)
+            {
+                try
+                {
+                    SearchRequest r;
+                    r.query = "concurrent indexing " + std::to_string(t);
+                    r.mode = t % 2 ? SearchMode::Semantic : SearchMode::Hybrid;
+                    r.useCache = t == 3;
+                    for (const auto& h : s.search(r).hits) EXPECT_GT(h.document.id, 0);
+                    ++searches;
+                }
+                catch (const std::exception& e)
+                {
+                    ++errors;
+                    ADD_FAILURE() << e.what();
+                }
+            }
+        });
+    const auto report = manager->rescan(false, "test");
+    fs::remove_all(root / "bulk");
+    const auto report2 = manager->rescan(false, "test"); // deletions while searching
+    done = true;
+    for (auto& t : readers) t.join();
+    EXPECT_EQ(report.stats.inserted, 40);
+    EXPECT_EQ(report2.stats.deleted, 40);
+    EXPECT_EQ(errors.load(), 0);
+    EXPECT_GT(searches.load(), 0);
+    EXPECT_EQ(index->size(), 0);
 }
