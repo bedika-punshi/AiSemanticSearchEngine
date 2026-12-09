@@ -5,6 +5,7 @@
 //   search_engine rebuild-index             rebuild the FAISS file from PostgreSQL
 //   search_engine migrate                   apply SQL migrations only
 //   search_engine search [--mode M] [--limit N] QUERY...
+//   search_engine recall [--queries F] [--field short|query] [--k 10] [--limit N] [--out F]
 //   search_engine config                    print the effective configuration
 #include <csignal>
 #include <filesystem>
@@ -13,7 +14,10 @@
 #include <string>
 #include <vector>
 
+#include <fstream>
+
 #include "api/ApiServer.h"
+#include "indexing/RecallBenchmark.h"
 #include "app/Application.h"
 #include "config/Config.h"
 #include "monitor/FileWatcher.h"
@@ -39,6 +43,9 @@ void usage()
                  "  rebuild-index                 rebuild the vector index file from PostgreSQL\n"
                  "  migrate                       apply database migrations and exit\n"
                  "  search [--mode hybrid|semantic|keyword] [--limit N] QUERY...\n"
+                 "  recall [--queries FILE] [--field short|query] [--k 10] [--limit N] [--out FILE]\n"
+                 "                                recall@k of HNSW and IVF against exact (Flat) search over\n"
+                 "                                the stored embeddings, with an efSearch/nprobe sweep\n"
                  "  config                        print the effective configuration\n\n"
                  "Configuration comes from environment variables / .env (see .env.example).\n";
 }
@@ -116,6 +123,38 @@ int search(Application& app, const std::vector<std::string>& args)
     std::cout << out.dump(2) << "\n# total=" << res.total << " strategy=" << res.strategy << std::endl;
     return 0;
 }
+int recall(Application& app, const std::vector<std::string>& args)
+{
+    std::string queriesPath = app.config().resolve("data/eval/queries.jsonl"), field = "short", outPath;
+    int k = 10;
+    size_t limit = 0;
+    for (size_t i = 0; i + 1 < args.size(); i += 2)
+    {
+        if (args[i] == "--queries") queriesPath = args[i + 1];
+        else if (args[i] == "--field") field = args[i + 1];
+        else if (args[i] == "--k") k = std::stoi(args[i + 1]);
+        else if (args[i] == "--limit") limit = static_cast<size_t>(std::stoul(args[i + 1]));
+        else if (args[i] == "--out") outPath = args[i + 1];
+        else throw std::invalid_argument("unknown option " + args[i]);
+    }
+    std::ifstream in(queriesPath);
+    if (!in) throw std::runtime_error("cannot read " + queriesPath + " (run scripts/fetch_eval_corpus.py)");
+    std::vector<std::string> texts;
+    for (std::string line; std::getline(in, line) && (limit == 0 || texts.size() < limit);)
+        if (!line.empty()) texts.push_back(nlohmann::json::parse(line).at(field).get<std::string>());
+    if (texts.empty()) throw std::runtime_error("no queries in " + queriesPath);
+    const auto vectors = app.embedder().embedBatch(texts);
+    const auto points = measureRecall(app.db(), app.vectorIndexOptions(), vectors, k, RecallSweep{});
+    nlohmann::json out = nlohmann::json::array();
+    for (const auto& p : points)
+        out.push_back({{"index", p.index},     {"params", p.params},     {"k", p.k},
+                       {"recall", p.recall},   {"meanMs", p.meanMs},     {"p50Ms", p.p50Ms},
+                       {"p99Ms", p.p99Ms},     {"buildSeconds", p.buildSeconds},
+                       {"vectors", p.vectors}, {"queries", p.queries},   {"queryField", field}});
+    std::cout << out.dump(2) << std::endl;
+    if (!outPath.empty()) std::ofstream(outPath) << out.dump(2) << "\n";
+    return 0;
+}
 } // namespace
 
 int main(int argc, char* argv[])
@@ -130,7 +169,7 @@ int main(int argc, char* argv[])
             return 0;
         }
         static const std::vector<std::string> commands = {"serve", "index", "rebuild-index", "migrate", "search",
-                                                          "config"};
+                                                          "recall", "config"};
         if (std::find(commands.begin(), commands.end(), args[0]) != commands.end())
         {
             command = args[0];
@@ -180,6 +219,7 @@ int main(int argc, char* argv[])
             return 0;
         }
         if (command == "search") return search(app, args);
+        if (command == "recall") return recall(app, args);
     }
     catch (const std::exception& e)
     {

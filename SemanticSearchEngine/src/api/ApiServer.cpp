@@ -77,11 +77,25 @@ crow::response guarded(const char* route, F&& f)
     }
 }
 
+constexpr std::size_t kMaxQueryChars = 8192; // the model reads at most 256 tokens anyway
+
+// Query-string parameter, or for POST requests with a JSON object body, the field
+// of that name (strings, numbers and booleans accepted).
 std::optional<std::string> param(const crow::request& req, const char* name)
 {
-    const char* v = req.url_params.get(name);
-    if (!v) return std::nullopt;
-    return std::string(v);
+    if (const char* v = req.url_params.get(name)) return std::string(v);
+    if (req.method != crow::HTTPMethod::POST || req.body.empty() ||
+        !text::startsWithIgnoreCase(req.get_header_value("Content-Type"), "application/json"))
+        return std::nullopt;
+    const json body = json::parse(req.body, nullptr, /*allow_exceptions=*/false);
+    if (body.is_discarded() || !body.is_object())
+        throw ApiError(400, "invalid_json", "request body must be a JSON object");
+    const auto it = body.find(name);
+    if (it == body.end() || it->is_null()) return std::nullopt;
+    if (it->is_string()) return it->get<std::string>();
+    if (it->is_boolean()) return std::string(it->get<bool>() ? "true" : "false");
+    if (it->is_number_integer()) return std::to_string(it->get<long long>());
+    throw ApiError(400, "invalid_parameter", std::string(name) + " has an unsupported JSON type");
 }
 
 int intParam(const crow::request& req, const char* name, int def, int min, int max)
@@ -195,7 +209,8 @@ SearchRequest buildSearchRequest(const crow::request& req, int maxLimit)
     SearchRequest r;
     if (q)
     {
-        if (q->size() > 1000) throw ApiError(400, "query_too_long", "q must be at most 1000 characters");
+        if (q->size() > kMaxQueryChars)
+            throw ApiError(400, "query_too_long", "q must be at most " + std::to_string(kMaxQueryChars) + " characters");
         const SearchQuery parsed = QueryParser().parse(*q);
         r.query = parsed.semanticQuery;
         r.filter.author = parsed.author;
@@ -320,7 +335,7 @@ void ApiServer::Impl::routes()
         return jsonResponse(200, json{{"message", "Semantic Search Engine API"},
                                       {"version", "2.0.0"},
                                       {"endpoints",
-                                       {"GET /", "GET /health", "GET /search?q=&mode=&limit=&offset=&nocache=",
+                                       {"GET /", "GET /health", "GET /search?q=&mode=&limit=&offset=&nocache=", "POST /search {json with the same fields}",
                                         "GET /documents?limit=&offset=", "POST /documents (multipart upload)",
                                         "GET /documents/<id>", "DELETE /documents/<id>", "GET /history",
                                         "GET /stats", "POST /reindex?full=", "GET /reindex", "GET /autocomplete?q=&limit=",
@@ -343,8 +358,9 @@ void ApiServer::Impl::routes()
         });
     });
 
+    // GET with query parameters, or POST with the same fields in a JSON body (long queries).
     CROW_ROUTE(crow, "/search")
-    ([this](const crow::request& req) {
+        .methods(crow::HTTPMethod::GET, crow::HTTPMethod::POST)([this](const crow::request& req) {
         return guarded("/search", [&] {
             const auto t0 = std::chrono::steady_clock::now();
             const SearchRequest sr = buildSearchRequest(req, app.config().maxResultsLimit);

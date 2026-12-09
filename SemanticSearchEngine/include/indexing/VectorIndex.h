@@ -82,6 +82,9 @@ public:
     const VectorIndexOptions& options() const { return options_; }
     std::string describe() const;
 
+    // Changes search-time parameters (HNSW efSearch, IVF nprobe) without rebuilding.
+    void setSearchParameters(int hnswEfSearch, int ivfNprobe);
+
     // Atomic save: header (magic, version, type, dimension, generation) + id maps +
     // tombstones + FAISS blob + SHA-256 checksum, written to a temp file, fsynced,
     // then renamed over `path`.

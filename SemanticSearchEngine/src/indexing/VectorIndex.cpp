@@ -280,6 +280,14 @@ std::vector<VectorHit> VectorIndex::searchSubset(const float* query, int k, cons
     return scored;
 }
 
+void VectorIndex::setSearchParameters(int hnswEfSearch, int ivfNprobe)
+{
+    if (hnswEfSearch < 1 || ivfNprobe < 1) throw std::invalid_argument("search parameters must be >= 1");
+    std::unique_lock<std::shared_mutex> lock(mutex_);
+    options_.hnswEfSearch = hnswEfSearch;
+    options_.ivfNprobe = ivfNprobe;
+}
+
 long long VectorIndex::size() const
 {
     std::shared_lock<std::shared_mutex> lock(mutex_);
