@@ -15,4 +15,4 @@ src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "models", "
 dst = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "models", "model.int8.onnx")
 
 quantize_dynamic(src, dst, weight_type=QuantType.QInt8, per_channel=True)
-print("FP32 %.1f MB -> INT8 %.1f MB: %s" % (os.path.getsize(src) / 1e6, os.path.getsize(dst) / 1e6, dst))
+print(f"FP32 {os.path.getsize(src) / 1e6:.1f} MB -> INT8 {os.path.getsize(dst) / 1e6:.1f} MB: {dst}")

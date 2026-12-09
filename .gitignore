@@ -35,3 +35,4 @@ SemanticSearchEngine/eval/results/*.tmp.json
 SemanticSearchEngine/data/corpus/
 SemanticSearchEngine/data/eval/
 SemanticSearchEngine/data/index-*/
+.ruff_cache/

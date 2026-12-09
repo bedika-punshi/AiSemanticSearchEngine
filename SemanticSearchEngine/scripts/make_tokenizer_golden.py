@@ -146,7 +146,7 @@ HAND_WRITTEN = [
     "ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu "
     "fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt "
     "mollit anim id est laborum." * 5,
-    "\n\n".join("Paragraph %d talks about vectors, FAISS and PostgreSQL." % i for i in range(60)),
+    "\n\n".join(f"Paragraph {i} talks about vectors, FAISS and PostgreSQL." for i in range(60)),
     # --- realistic queries ---
     "how do I configure nginx as a reverse proxy?",
     "What's the difference between TCP and UDP?",
@@ -181,7 +181,7 @@ def random_strings(n, seed=1234):
     rng = random.Random(seed)
     names = list(POOLS)
     out = []
-    for i in range(n):
+    for _ in range(n):
         k = rng.randint(1, 4)
         chosen = rng.sample(names, k)
         length = rng.choice([3, 8, 15, 30, 60, 120])
@@ -204,7 +204,7 @@ def main():
         for text in texts:
             enc = tok.encode(text)  # includes [CLS] ... [SEP]
             f.write(json.dumps({"text": text, "ids": enc.ids}, ensure_ascii=True) + "\n")
-    print("wrote %d cases to %s" % (len(texts), os.path.normpath(OUT)))
+    print(f"wrote {len(texts)} cases to {os.path.normpath(OUT)}")
 
 
 if __name__ == "__main__":

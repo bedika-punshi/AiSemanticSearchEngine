@@ -89,7 +89,7 @@ def pdf_bytes(pages, title):
         ops = ["BT /F1 12 Tf 72 720 Td 14 TL"]
         for line in lines:
             esc = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-            ops.append("(%s) Tj T*" % esc)
+            ops.append(f"({esc}) Tj T*")
         ops.append("ET")
         stream = "\n".join(ops).encode("latin-1")
         content = add(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
