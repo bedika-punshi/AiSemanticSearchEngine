@@ -255,7 +255,10 @@ TEST(DatabaseMigration, LegacyDocumentsTableIsPreservedNotDropped)
             c->exec("CREATE TABLE documents (id SERIAL PRIMARY KEY, document_id INTEGER UNIQUE, title TEXT)");
             c->exec("INSERT INTO documents (document_id, title) VALUES (7, 'old row')");
         }
-        EXPECT_EQ(legacy.migrate(std::string(SSE_SOURCE_DIR) + "/sql/migrations").size(), 1u);
+        const auto applied = legacy.migrate(std::string(SSE_SOURCE_DIR) + "/sql/migrations");
+        ASSERT_GE(applied.size(), 1u);
+        EXPECT_EQ(applied.front(), "001_initial_schema.sql");
+        EXPECT_TRUE(legacy.migrate(std::string(SSE_SOURCE_DIR) + "/sql/migrations").empty()); // idempotent
         auto c = legacy.pool().acquire();
         EXPECT_EQ(c->exec("SELECT title FROM documents_legacy").str(0, 0), "old row");
         EXPECT_EQ(c->exec("SELECT count(*) FROM documents").i64(0, 0), 0);

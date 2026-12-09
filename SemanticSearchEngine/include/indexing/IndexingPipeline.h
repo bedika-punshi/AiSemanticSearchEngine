@@ -50,7 +50,7 @@ struct PipelineStats
     double workerEmbedSeconds = 0;
     double writerDbSeconds = 0;
     double writerIndexSeconds = 0;
-    std::vector<std::pair<std::string, std::string>> failures; // path, reason (first 100)
+    std::vector<std::pair<std::string, std::string>> failures; // path, reason
     std::string fatalError; // non-empty if the run was aborted
     bool cancelled = false;
 

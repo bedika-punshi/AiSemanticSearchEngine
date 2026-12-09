@@ -148,6 +148,8 @@ public:
     std::unordered_set<std::string> loadExcludedPaths();
     void unexcludePath(const std::string& path);
     // Another indexed file with this content hash, if any.
+    std::optional<long long> documentIdForPath(const std::string& path);
+    bool ping(); // true if a pooled connection can run a query
     std::optional<std::string> pathWithHash(const std::string& hash, const std::string& excludingPath);
 
     // ---- writer

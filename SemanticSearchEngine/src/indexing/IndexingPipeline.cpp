@@ -21,7 +21,7 @@ double secondsSince(Clock::time_point t) { return std::chrono::duration<double>(
 void recordFailure(PipelineStats& s, const std::string& path, const std::string& reason)
 {
     ++s.failed;
-    if (s.failures.size() < 100) s.failures.emplace_back(path, reason);
+    s.failures.emplace_back(path, reason);
 }
 } // namespace
 

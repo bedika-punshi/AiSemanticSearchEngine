@@ -12,6 +12,9 @@ void setLevel(Level level);
 Level level();
 void write(Level level, const std::string& component, const std::string& message);
 
+// Current time as ISO-8601 UTC with milliseconds, e.g. 2026-01-31T12:00:00.123Z.
+std::string utcTimestamp();
+
 // Parses "debug" / "info" / "warn" / "error" (case-insensitive); defaults to Info.
 Level parseLevel(const std::string& s);
 } // namespace logging

@@ -1,176 +1,190 @@
-#include <iostream>
-#include <stdexcept>
+// search_engine: REST server and command-line tools.
+//
+//   search_engine [serve] [DOCUMENTS_DIR]   start the API (default command)
+//   search_engine index [--full]            incremental scan of DOCUMENTS_DIR, then exit
+//   search_engine rebuild-index             rebuild the FAISS file from PostgreSQL
+//   search_engine migrate                   apply SQL migrations only
+//   search_engine search [--mode M] [--limit N] QUERY...
+//   search_engine config                    print the effective configuration
+#include <csignal>
 #include <filesystem>
-#include "parser/DocumentParser.h"
-#include "indexing/DocumentIndexer.h"
-#include "embedding/EmbeddingGenerator.h"
-#include "indexing/FaissIndex.h"
-#include "search/SearchEngine.h"
-#include "search/QueryParser.h"
-#include "search/HybridSearchEngine.h"
+#include <iostream>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <vector>
+
 #include "api/ApiServer.h"
-#include "database/DatabaseManager.h"
-#include "models/Document.h"
-#include "monitor/DirectoryMonitor.h"
+#include "app/Application.h"
 #include "config/Config.h"
+#include "monitor/FileWatcher.h"
+#include "search/QueryParser.h"
+#include "util/Log.h"
+
+namespace
+{
+ApiServer* gServer = nullptr;
+
+void onSignal(int)
+{
+    if (gServer) gServer->stop();
+}
+
+void usage()
+{
+    std::cout << "usage: search_engine [command] [options]\n\n"
+                 "commands:\n"
+                 "  serve [DOCUMENTS_DIR]         start the REST API (default); indexes in the background\n"
+                 "  index [--full]                incremental scan of DOCUMENTS_DIR, then exit\n"
+                 "                                (--full re-verifies every file by SHA-256)\n"
+                 "  rebuild-index                 rebuild the vector index file from PostgreSQL\n"
+                 "  migrate                       apply database migrations and exit\n"
+                 "  search [--mode hybrid|semantic|keyword] [--limit N] QUERY...\n"
+                 "  config                        print the effective configuration\n\n"
+                 "Configuration comes from environment variables / .env (see .env.example).\n";
+}
+
+void printReport(const IndexRunReport& r)
+{
+    const PipelineStats& s = r.stats;
+    nlohmann::json j{{"scanned", r.scanned},       {"unchanged", r.unchanged},     {"inserted", s.inserted},
+                     {"updated", s.updated},       {"touched", s.touched},         {"deleted", s.deleted},
+                     {"duplicates", s.duplicates}, {"failed", s.failed},           {"chunksAdded", s.chunksAdded},
+                     {"chunksRemoved", s.chunksRemoved}, {"seconds", s.seconds},   {"generation", s.generation},
+                     {"workerParseSeconds", s.workerParseSeconds}, {"workerEmbedSeconds", s.workerEmbedSeconds},
+                     {"writerDbSeconds", s.writerDbSeconds},       {"writerIndexSeconds", s.writerIndexSeconds},
+                     {"error", r.error}};
+    std::cout << j.dump(2) << std::endl;
+}
+
+int serve(Application& app)
+{
+    const Config& c = app.config();
+    IndexManager& indexer = app.indexer();
+    indexer.startBackground();
+    indexer.requestRescan(false, "startup");
+
+    std::unique_ptr<FileWatcher> watcher;
+    const auto mode = FileWatcher::parseMode(c.watchMode);
+    if (mode != FileWatcher::Mode::Off)
+    {
+        watcher = std::make_unique<FileWatcher>(app.documentsRoot(), app.registry(), mode, c.watchIntervalMs,
+                                                std::vector<std::string>{c.resolve(c.indexDir)},
+                                                [&indexer] { indexer.requestRescan(false, "watcher"); });
+        watcher->start();
+    }
+
+    ApiServer server(app, watcher.get());
+    gServer = &server;
+    std::signal(SIGINT, onSignal);
+    std::signal(SIGTERM, onSignal);
+    server.run(c.apiPort, c.apiThreads);
+    gServer = nullptr;
+
+    LOG_INFO("app", "shutting down");
+    if (watcher) watcher->stop();
+    indexer.stopBackground();
+    return 0;
+}
+
+int search(Application& app, const std::vector<std::string>& args)
+{
+    SearchRequest r;
+    std::string q;
+    for (size_t i = 0; i < args.size(); ++i)
+    {
+        if (args[i] == "--mode" && i + 1 < args.size())
+            r.mode = parseSearchMode(args[++i]);
+        else if (args[i] == "--limit" && i + 1 < args.size())
+            r.limit = std::stoi(args[++i]);
+        else
+            q += (q.empty() ? "" : " ") + args[i];
+    }
+    const SearchQuery parsed = QueryParser().parse(q);
+    r.query = parsed.semanticQuery;
+    r.filter.author = parsed.author;
+    r.filter.category = parsed.category;
+    r.filter.tag = parsed.tag;
+    r.filter.fileType = parsed.fileType;
+    const SearchResponse res = app.search().search(r);
+    nlohmann::json out = nlohmann::json::array();
+    for (const auto& h : res.hits)
+        out.push_back({{"documentId", h.document.id},
+                       {"title", h.document.title},
+                       {"filePath", h.document.filePath},
+                       {"score", h.score},
+                       {"snippet", h.snippet}});
+    std::cout << out.dump(2) << "\n# total=" << res.total << " strategy=" << res.strategy << std::endl;
+    return 0;
+}
+} // namespace
 
 int main(int argc, char* argv[])
 {
-    // 1. Configuration comes from environment variables (and an optional .env file).
-    Config config;
-    try
+    std::vector<std::string> args(argv + 1, argv + argc);
+    std::string command = "serve";
+    if (!args.empty())
     {
-        config = Config::fromEnvironment();
+        if (args[0] == "-h" || args[0] == "--help" || args[0] == "help")
+        {
+            usage();
+            return 0;
+        }
+        static const std::vector<std::string> commands = {"serve", "index", "rebuild-index", "migrate", "search",
+                                                          "config"};
+        if (std::find(commands.begin(), commands.end(), args[0]) != commands.end())
+        {
+            command = args[0];
+            args.erase(args.begin());
+        }
+        else if (!std::filesystem::is_directory(args[0]))
+        {
+            std::cerr << "unknown command: " << args[0] << "\n\n";
+            usage();
+            return 2;
+        }
     }
-    catch (const std::exception& e)
-    {
-        std::cerr << e.what() << std::endl;
-        return 2;
-    }
-    std::string directoryPath = config.resolve(config.documentsDir);
-    std::string modelPath = config.resolve(config.modelPath);
-    std::string vocabPath = config.resolve(config.vocabPath);
-    std::string faissPath = config.resolve(config.indexDir) + "/index.faiss";
-    std::string dbConfigPath = "(environment)";
-
-    // Allow command line override for the directory path
-    if (argc > 1)
-    {
-        directoryPath = argv[1];
-    }
-
-    std::cout << "Starting Semantic Search Engine Pipeline..." << std::endl;
-    std::cout << "Scanning directory: " << directoryPath << std::endl;
-    std::cout << "Model path:         " << modelPath << std::endl;
-    std::cout << "Vocabulary path:    " << vocabPath << std::endl;
-    std::cout << "FAISS index path:   " << faissPath << std::endl;
-    std::cout << "Database config:    " << dbConfigPath << std::endl;
-    std::cout << "----------------------------------------" << std::endl;
-
-    // 2. Initialize modules
-    const ParserRegistry parserRegistry = ParserRegistry::withDefaults();
-    DocumentParser parser(parserRegistry, config.maxFileBytes);
-    DocumentIndexer indexer;
-    EmbeddingGenerator generator;
-    FaissIndex faissIndex;
-    DatabaseManager dbManager;
 
     try
     {
-        // Connect to PostgreSQL and create tables
-        bool dbEnabled = false;
-        if (dbManager.connect(config))
+        Config config = Config::fromEnvironment();
+        // Backwards compatible: "search_engine <dir>" / "search_engine serve <dir>"
+        if (command == "serve" && !args.empty()) config.documentsDir = std::filesystem::absolute(args[0]).string();
+        config.validate();
+
+        if (command == "config")
         {
-            if (dbManager.createTables())
-            {
-                dbEnabled = true;
-            }
+            std::cout << config.describe();
+            return 0;
         }
-        else
+        if (command == "migrate")
         {
-            std::cout << "Warning: PostgreSQL database is unavailable. Metadata storage and search history logging will be disabled.\n" << std::endl;
-        }
-
-        // 3. Scan and parse documents
-        std::vector<Document> parsedDocs = parser.parseDirectory(directoryPath);
-        std::cout << "Successfully parsed " << parsedDocs.size() << " documents." << std::endl;
-        std::cout << "----------------------------------------" << std::endl;
-
-        // 4. Index documents
-        indexer.addDocuments(parsedDocs);
-        std::cout << "Total Indexed Documents: " << indexer.documentCount() << std::endl;
-        std::cout << "----------------------------------------" << std::endl;
-
-        // Insert documents into PostgreSQL
-        if (dbEnabled)
-        {
-            for (const auto& doc : indexer.getAllDocuments())
-            {
-                dbManager.insertDocument(doc);
-            }
-            std::cout << "Connected to PostgreSQL.\n" << std::endl;
-            std::cout << "Tables ready.\n" << std::endl;
-            std::cout << "Documents stored:\n" << dbManager.getAllDocuments().size() << "\n" << std::endl;
-            std::cout << "Search history enabled." << std::endl;
-            std::cout << "----------------------------------------" << std::endl;
+            auto db = Database::fromConfig(config);
+            for (const auto& m : db->migrate(config.resolve(config.migrationsDir))) std::cout << "applied " << m << "\n";
+            std::cout << "schema up to date" << std::endl;
+            return 0;
         }
 
-        // 5. Load embedding model
-        std::cout << "Loading ONNX model and tokenizer vocabulary..." << std::endl;
-        EmbeddingOptions embeddingOptions;
-        embeddingOptions.maxSeqLen = static_cast<std::size_t>(config.maxSeqLen);
-        embeddingOptions.batchSize = static_cast<std::size_t>(config.embedBatchSize);
-        embeddingOptions.intraOpThreads = config.ortIntraOpThreads;
-        embeddingOptions.interOpThreads = config.ortInterOpThreads;
-        generator.load(modelPath, vocabPath, embeddingOptions);
-        std::cout << "ONNX model loaded successfully." << std::endl;
-        std::cout << "----------------------------------------" << std::endl;
-
-        // 6. Generate embeddings for all documents
-        std::cout << "Generating vector embeddings for documents..." << std::endl;
-        const auto& indexedDocs = indexer.getAllDocuments();
-        std::vector<std::string> texts;
-        for (const auto& d : indexedDocs) texts.push_back(d.content);
-        std::vector<std::vector<float>> embeddings = generator.embedBatch(texts);
-
-        // 7. Initialize FAISS index
-        std::cout << "----------------------------------------" << std::endl;
-        std::cout << "Initializing FAISS Index..." << std::endl;
-        int embeddingDimension = 384;
-        if (!faissIndex.initialize(embeddingDimension))
+        Application app(config);
+        if (command == "serve") return serve(app);
+        if (command == "index")
         {
-            std::cerr << "Fatal Error: Failed to initialize FAISS index!" << std::endl;
-            return 1;
+            const bool full = !args.empty() && args[0] == "--full";
+            const IndexRunReport r = app.indexer().rescan(full, "cli");
+            printReport(r);
+            return r.error.empty() ? 0 : 1;
         }
-
-        // 8. Add embeddings to FAISS index
-        std::cout << "Adding document embeddings to FAISS index..." << std::endl;
-        faissIndex.addDocumentEmbeddings(indexedDocs, embeddings);
-        std::cout << "Indexing succeeded." << std::endl;
-        std::cout << "Total Indexed Vectors: " << faissIndex.totalVectors() << std::endl;
-        std::cout << "----------------------------------------" << std::endl;
-
-        // Print Document ID <-> FAISS Vector ID mapping
-        std::cout << "Document ID <-> FAISS Vector ID Mapping:" << std::endl;
-        for (size_t i = 0; i < indexedDocs.size(); ++i)
+        if (command == "rebuild-index")
         {
-            std::cout << "FAISS Vector ID: " << i << " <-> Document ID: " << indexedDocs[i].id 
-                      << " (Title: " << indexedDocs[i].title << ")" << std::endl;
+            app.indexer().rebuildVectorIndex();
+            std::cout << app.index().describe() << std::endl;
+            return 0;
         }
-        std::cout << "----------------------------------------" << std::endl;
-
-        // 9. Save FAISS index
-        std::cout << "Saving FAISS Index to disk..." << std::endl;
-        // Create directory structure if it doesn't exist
-        std::filesystem::create_directories(std::filesystem::path(faissPath).parent_path());
-        faissIndex.saveIndex(faissPath);
-        std::cout << "----------------------------------------" << std::endl;
-
-        // 10. Load FAISS index and verify
-        std::cout << "Verifying persistence: Loading FAISS Index from disk..." << std::endl;
-        FaissIndex loadedIndex;
-        loadedIndex.loadIndex(faissPath);
-        std::cout << "Loaded Index Vector Count: " << loadedIndex.totalVectors() << std::endl;
-        std::cout << "Verification Succeeded!" << std::endl;
-        std::cout << "----------------------------------------" << std::endl;
-
-        // 11. Start Directory Monitor
-        std::cout << "Starting Directory Monitor on: " << directoryPath << "..." << std::endl;
-        DirectoryMonitor monitor(directoryPath, dbManager, loadedIndex, indexer, generator, faissPath);
-        monitor.start();
-
-        // 12. Initialize and Start API Server
-        ApiServer apiServer(dbManager, loadedIndex, indexer, generator, faissPath, &monitor);
-        apiServer.start(8080);
-
-        // 13. Stop Directory Monitor upon server exit
-        monitor.stop();
+        if (command == "search") return search(app, args);
     }
     catch (const std::exception& e)
     {
-        std::cerr << "Fatal Exception: " << e.what() << std::endl;
+        LOG_ERROR("app", e.what());
         return 1;
     }
-
     return 0;
 }

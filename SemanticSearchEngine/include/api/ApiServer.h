@@ -1,40 +1,25 @@
 #pragma once
 
-#include "database/DatabaseManager.h"
-#include "indexing/FaissIndex.h"
-#include "indexing/DocumentIndexer.h"
-#include "embedding/EmbeddingGenerator.h"
 #include <memory>
+#include <string>
 
-class DirectoryMonitor;
+class Application;
+class FileWatcher;
 
+// REST API over the Application services (Crow). Endpoints are listed by GET /
+// and documented in README.md.
 class ApiServer
 {
 public:
-    ApiServer(
-        DatabaseManager& dbManager,
-        FaissIndex& faissIndex,
-        DocumentIndexer& indexer,
-        EmbeddingGenerator& generator,
-        const std::string& faissPath = "../data/faiss_index/index.faiss",
-        DirectoryMonitor* monitor = nullptr
-    );
+    ApiServer(Application& app, FileWatcher* watcher);
     ~ApiServer();
 
-    // Starts the HTTP Server on the specified port.
-    // This is a blocking call that starts the Crow event loop.
-    void start(int port = 8080);
-
-    // Stops the HTTP Server.
+    // Blocks running the HTTP event loop until stop() is called (e.g. by a signal).
+    void run(int port, int threads);
     void stop();
 
-private:
-    DatabaseManager& dbManager_;
-    FaissIndex& faissIndex_;
-    DocumentIndexer& indexer_;
-    EmbeddingGenerator& generator_;
-    std::string faissPath_;
-    DirectoryMonitor* monitor_ = nullptr;
+    struct Impl;
 
-    void* crowAppPtr_ = nullptr; // Pointer to wrap the crow::SimpleApp instance
+private:
+    std::unique_ptr<Impl> impl_;
 };

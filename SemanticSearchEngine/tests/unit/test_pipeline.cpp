@@ -9,6 +9,7 @@
 #include <set>
 #include <thread>
 
+#include "FakeEmbedder.h"
 #include "TestDb.h"
 #include "chunking/Chunker.h"
 #include "embedding/IEmbedder.h"
@@ -87,44 +88,7 @@ TEST(BoundedQueue, ManyProducersManyConsumers)
 
 namespace
 {
-constexpr int kDim = 8;
-
-// Deterministic, thread-safe stand-in for the ONNX model: hashes the text into
-// a unit vector. Counts calls so tests can prove unchanged files are not re-embedded.
-class FakeEmbedder : public IEmbedder
-{
-public:
-    int dimension() const override { return kDim; }
-    std::vector<std::vector<float>> embedBatch(const std::vector<std::string>& texts) const override
-    {
-        ++calls;
-        texts_ += static_cast<long long>(texts.size());
-        std::vector<std::vector<float>> out;
-        for (const auto& t : texts)
-        {
-            std::vector<float> v(kDim, 0.f);
-            const size_t h = std::hash<std::string>{}(t);
-            for (int d = 0; d < kDim; ++d) v[d] = static_cast<float>((h >> (d * 7)) & 0x7f) + 1.f;
-            float n = 0;
-            for (float x : v) n += x * x;
-            for (float& x : v) x /= std::sqrt(n);
-            out.push_back(std::move(v));
-        }
-        return out;
-    }
-    mutable std::atomic<int> calls{0};
-    mutable std::atomic<long long> texts_{0};
-};
-
-const Tokenizer& tok()
-{
-    static Tokenizer t = [] {
-        Tokenizer tk;
-        if (!tk.loadVocab(std::string(SSE_SOURCE_DIR) + "/models/vocab.txt")) throw std::runtime_error("vocab");
-        return tk;
-    }();
-    return t;
-}
+constexpr int kDim = FakeEmbedder::kDim;
 
 long long mtimeNs(const fs::path& p)
 {
@@ -199,7 +163,7 @@ protected:
     FakeEmbedder embedder;
     ParserRegistry registry = ParserRegistry::withDefaults();
     DocumentParser parser{registry};
-    Chunker chunker{tok(), 40, 10};
+    Chunker chunker{testTokenizer(), 40, 10};
     std::unique_ptr<VectorIndex> index;
 };
 

@@ -1,447 +1,585 @@
 #include "api/ApiServer.h"
-#include "search/QueryParser.h"
-#include "search/HybridSearchEngine.h"
-#include "parser/DocumentParser.h"
-#include "monitor/DirectoryMonitor.h"
+
 #include <crow.h>
 #include <crow/multipart.h>
-#include <iostream>
-#include <vector>
-#include <string>
-#include <iomanip>
-#include <fstream>
-#include <sstream>
-#include <filesystem>
 
-// Wrapper class to isolate Crow headers from ApiServer.h
-class CrowAppWrapper
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <nlohmann/json.hpp>
+#include <stdexcept>
+
+#include "app/Application.h"
+#include "indexing/Metadata.h"
+#include "indexing/Scanner.h"
+#include "monitor/FileWatcher.h"
+#include "search/QueryParser.h"
+#include "util/Log.h"
+#include "util/Sha256.h"
+#include "util/Text.h"
+
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+
+namespace
 {
-public:
-    crow::SimpleApp app;
+// An error with an HTTP status, rendered as {"error":{"code","message"}}.
+struct ApiError : std::runtime_error
+{
+    ApiError(int status, std::string code, const std::string& message)
+        : std::runtime_error(message), status(status), code(std::move(code))
+    {
+    }
+    int status;
+    std::string code;
 };
 
-ApiServer::ApiServer(
-    DatabaseManager& dbManager,
-    FaissIndex& faissIndex,
-    DocumentIndexer& indexer,
-    EmbeddingGenerator& generator,
-    const std::string& faissPath,
-    DirectoryMonitor* monitor
-)
-    : dbManager_(dbManager), faissIndex_(faissIndex), indexer_(indexer), generator_(generator), faissPath_(faissPath), monitor_(monitor)
+crow::response jsonResponse(int status, const json& body)
 {
+    crow::response r(status);
+    r.set_header("Content-Type", "application/json");
+    r.body = body.dump();
+    return r;
 }
 
-ApiServer::~ApiServer()
+crow::response errorResponse(int status, const std::string& code, const std::string& message)
 {
-    stop();
+    return jsonResponse(status, json{{"error", {{"code", code}, {"message", message}}}});
 }
 
-void ApiServer::start(int port)
+// Runs a handler and maps exceptions to JSON error responses.
+template <typename F>
+crow::response guarded(const char* route, F&& f)
 {
-    std::cout << "Starting HTTP Server...\n" << std::endl;
+    try
+    {
+        return f();
+    }
+    catch (const ApiError& e)
+    {
+        return errorResponse(e.status, e.code, e.what());
+    }
+    catch (const std::invalid_argument& e)
+    {
+        return errorResponse(400, "bad_request", e.what());
+    }
+    catch (const pg::Error& e)
+    {
+        LOG_ERROR("api", route << ": database error: " << e.what());
+        return errorResponse(503, "database_unavailable", "database error");
+    }
+    catch (const std::exception& e)
+    {
+        LOG_ERROR("api", route << ": " << e.what());
+        return errorResponse(500, "internal_error", "internal server error");
+    }
+}
 
-    auto* wrapper = new CrowAppWrapper();
-    crowAppPtr_ = wrapper;
+std::optional<std::string> param(const crow::request& req, const char* name)
+{
+    const char* v = req.url_params.get(name);
+    if (!v) return std::nullopt;
+    return std::string(v);
+}
 
-    // 1. GET /
-    CROW_ROUTE(wrapper->app, "/")
-    ([]() {
-        crow::json::wvalue response;
-        response["message"] = "Welcome to the AI Semantic Search Engine API";
-        response["version"] = "1.0.0";
+int intParam(const crow::request& req, const char* name, int def, int min, int max)
+{
+    const auto v = param(req, name);
+    if (!v) return def;
+    try
+    {
+        size_t used = 0;
+        const long long n = std::stoll(*v, &used);
+        if (used != v->size()) throw std::invalid_argument("");
+        if (n < min || n > max) throw std::out_of_range("");
+        return static_cast<int>(n);
+    }
+    catch (const std::exception&)
+    {
+        throw ApiError(400, "invalid_parameter",
+                       std::string(name) + " must be an integer between " + std::to_string(min) + " and " +
+                           std::to_string(max));
+    }
+}
 
-        std::vector<std::string> endpoints = {
-            "GET /",
-            "GET /health",
-            "GET /search?q=<query>",
-            "GET /documents",
-            "GET /documents/<id>",
-            "GET /history",
-            "GET /stats"
-        };
-        response["endpoints"] = std::move(endpoints);
-        return crow::response(200, response);
+bool boolParam(const crow::request& req, const char* name)
+{
+    const auto v = param(req, name);
+    if (!v) return false;
+    const std::string l = text::toLower(*v);
+    if (l == "1" || l == "true" || l == "yes") return true;
+    if (l == "0" || l == "false" || l == "no" || l.empty()) return false;
+    throw ApiError(400, "invalid_parameter", std::string(name) + " must be true or false");
+}
+
+std::string joinTags(const std::vector<std::string>& tags)
+{
+    std::string out;
+    for (const auto& t : tags) out += (out.empty() ? "" : ",") + t;
+    return out;
+}
+
+// "2026-01-31T12:00:00Z" -> "2026-01-31 12:00:00" (the format the frontend displays)
+std::string displayTime(std::string iso)
+{
+    if (iso.size() >= 19 && iso[10] == 'T') iso[10] = ' ';
+    if (!iso.empty() && iso.back() == 'Z') iso.pop_back();
+    return iso;
+}
+
+json documentJson(const DocumentRecord& d)
+{
+    return json{{"id", d.id},
+                {"title", d.title},
+                {"filePath", d.filePath},
+                {"fileType", d.fileType},
+                {"author", d.author},
+                {"category", d.category},
+                {"tags", joinTags(d.tags)}, // comma-separated, as before
+                {"tagList", d.tags},
+                {"fileSize", d.fileSize},
+                {"createdAt", displayTime(d.indexedAt)},
+                {"indexedAt", d.indexedAt},
+                {"modifiedAt", d.modifiedAt},
+                {"chunkCount", d.chunkCount},
+                {"contentHash", d.contentHash}};
+}
+
+json runReportJson(const IndexRunReport& r)
+{
+    const PipelineStats& s = r.stats;
+    json failures = json::array();
+    for (const auto& [path, reason] : s.failures)
+    {
+        if (failures.size() >= 100) break; // full list is in the server log
+        failures.push_back({{"path", path}, {"reason", reason}});
+    }
+    return json{{"trigger", r.trigger},
+                {"full", r.full},
+                {"startedAt", r.startedAt},
+                {"seconds", s.seconds},
+                {"scanned", r.scanned},
+                {"unchanged", r.unchanged},
+                {"excluded", r.excluded},
+                {"knownFailures", r.knownFailures},
+                {"unsupported", r.unsupported},
+                {"inserted", s.inserted},
+                {"updated", s.updated},
+                {"touched", s.touched},
+                {"deleted", s.deleted},
+                {"duplicates", s.duplicates},
+                {"failed", s.failed},
+                {"chunksAdded", s.chunksAdded},
+                {"chunksRemoved", s.chunksRemoved},
+                {"compacted", r.compacted},
+                {"cancelled", s.cancelled},
+                {"failures", failures},
+                {"error", r.error}};
+}
+
+// Filters may come as query parameters (author=, category=, tag=, type=) or inline
+// in q ("author:alice type:pdf"); explicit parameters win.
+SearchRequest buildSearchRequest(const crow::request& req, int maxLimit)
+{
+    const auto q = param(req, "q");
+    SearchRequest r;
+    if (q)
+    {
+        if (q->size() > 1000) throw ApiError(400, "query_too_long", "q must be at most 1000 characters");
+        const SearchQuery parsed = QueryParser().parse(*q);
+        r.query = parsed.semanticQuery;
+        r.filter.author = parsed.author;
+        r.filter.category = parsed.category;
+        r.filter.tag = parsed.tag;
+        r.filter.fileType = parsed.fileType;
+    }
+    if (auto v = param(req, "author")) r.filter.author = *v;
+    if (auto v = param(req, "category")) r.filter.category = *v;
+    if (auto v = param(req, "tag")) r.filter.tag = *v;
+    if (auto v = param(req, "type")) r.filter.fileType = *v;
+    if (text::trim(r.query).empty() && r.filter.empty())
+        throw ApiError(400, "missing_query", "Query parameter 'q' is required");
+    r.limit = intParam(req, "limit", 10, 1, maxLimit);
+    r.offset = intParam(req, "offset", 0, 0, 100000);
+    if (auto m = param(req, "mode")) r.mode = parseSearchMode(*m);
+    return r;
+}
+
+// Upload file names: base name only, no hidden files, supported extension.
+std::string safeFileName(const std::string& raw, const ParserRegistry& registry)
+{
+    std::string name = raw;
+    const auto slash = name.find_last_of("/\\");
+    if (slash != std::string::npos) name = name.substr(slash + 1);
+    name = text::trim(name);
+    if (name.empty() || name[0] == '.' || name.size() > 200)
+        throw ApiError(400, "invalid_filename", "invalid file name: " + raw);
+    for (unsigned char c : name)
+        if (c < 0x20 || c == 0x7f) throw ApiError(400, "invalid_filename", "invalid file name: " + raw);
+    if (isSidecarPath(name) || !registry.isSupported(name))
+        throw ApiError(415, "unsupported_type", "Unsupported file type.");
+    return name;
+}
+} // namespace
+
+// Rejects bodies larger than MAX_REQUEST_BYTES by their Content-Length.
+// Note: Crow reads the whole body before middleware runs, so this bounds what the
+// handlers process, not what is received; the nginx proxy enforces the transport
+// limit (client_max_body_size) in the Docker setup.
+struct RequestLimit
+{
+    long long maxBytes = 0;
+    std::string corsOrigin;
+    struct context
+    {
+    };
+    void before_handle(crow::request& req, crow::response& res, context&)
+    {
+        if (maxBytes > 0 && static_cast<long long>(req.body.size()) > maxBytes)
+        {
+            res = errorResponse(413, "payload_too_large",
+                                "request body exceeds " + std::to_string(maxBytes) + " bytes");
+            res.end();
+        }
+    }
+    void after_handle(crow::request&, crow::response& res, context&)
+    {
+        if (!corsOrigin.empty()) res.set_header("Access-Control-Allow-Origin", corsOrigin);
+    }
+};
+
+struct ApiServer::Impl
+{
+    Application& app;
+    FileWatcher* watcher;
+    crow::App<RequestLimit> crow;
+
+    Impl(Application& a, FileWatcher* w) : app(a), watcher(w) {}
+
+    void routes();
+    crow::response upload(const crow::request& req);
+};
+
+ApiServer::ApiServer(Application& app, FileWatcher* watcher) : impl_(std::make_unique<Impl>(app, watcher))
+{
+    auto& mw = impl_->crow.get_middleware<RequestLimit>();
+    mw.maxBytes = app.config().maxRequestBytes;
+    mw.corsOrigin = app.config().corsOrigin;
+    impl_->routes();
+}
+
+ApiServer::~ApiServer() { stop(); }
+
+void ApiServer::run(int port, int threads)
+{
+    impl_->crow.loglevel(crow::LogLevel::Warning);
+    auto& c = impl_->crow.port(static_cast<uint16_t>(port));
+    if (threads > 0)
+        c.concurrency(static_cast<uint16_t>(threads));
+    else
+        c.multithreaded();
+    LOG_INFO("api", "listening on http://0.0.0.0:" << port);
+    c.run();
+}
+
+void ApiServer::stop() { impl_->crow.stop(); }
+
+void ApiServer::Impl::routes()
+{
+    CROW_ROUTE(crow, "/")
+    ([] {
+        return jsonResponse(200, json{{"message", "Semantic Search Engine API"},
+                                      {"version", "2.0.0"},
+                                      {"endpoints",
+                                       {"GET /", "GET /health", "GET /search?q=&mode=&limit=&offset=",
+                                        "GET /documents?limit=&offset=", "POST /documents (multipart upload)",
+                                        "GET /documents/<id>", "DELETE /documents/<id>", "GET /history",
+                                        "GET /stats", "POST /reindex?full=", "GET /reindex"}}});
     });
 
-    // 2. GET /health
-    CROW_ROUTE(wrapper->app, "/health")
-    ([this]() {
-        crow::json::wvalue response;
-        response["status"] = "OK";
-        response["database"] = dbManager_.isConnected() ? "Connected" : "Disconnected";
-        response["faiss"] = (faissIndex_.totalVectors() >= 0) ? "Loaded" : "Not Loaded";
-        response["indexedDocuments"] = indexer_.documentCount();
-        if (monitor_)
-        {
-            response["indexingStatus"] = monitor_->getIndexingStatus();
-        }
-        else
-        {
-            response["indexingStatus"] = "Not Monitored";
-        }
-        return crow::response(200, response);
+    CROW_ROUTE(crow, "/health")
+    ([this] {
+        return guarded("/health", [&] {
+            const bool dbOk = app.db().ping();
+            const auto st = app.indexer().status();
+            json body{{"status", dbOk ? "OK" : "DEGRADED"},
+                      {"database", dbOk ? "Connected" : "Disconnected"},
+                      {"faiss", "Loaded"},
+                      {"vectors", app.index().size()},
+                      {"indexingStatus", st.running ? "Indexing" : (st.queued ? "Queued" : "Idle")},
+                      {"watcher", watcher ? watcher->activeMode() : "off"}};
+            if (dbOk) body["indexedDocuments"] = app.db().documentCount();
+            return jsonResponse(dbOk ? 200 : 503, body);
+        });
     });
 
-    // 3. GET /search
-    CROW_ROUTE(wrapper->app, "/search")
+    CROW_ROUTE(crow, "/search")
     ([this](const crow::request& req) {
-        const char* queryStr = req.url_params.get("q");
-        if (!queryStr || std::string(queryStr).empty())
-        {
-            crow::json::wvalue errResponse;
-            errResponse["error"] = "Query parameter 'q' is required";
-            return crow::response(400, errResponse);
-        }
+        return guarded("/search", [&] {
+            const auto t0 = std::chrono::steady_clock::now();
+            const SearchRequest sr = buildSearchRequest(req, app.config().maxResultsLimit);
+            const SearchResponse res = app.search().search(sr);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
-        std::string q = queryStr;
-
-        QueryParser parser;
-        SearchQuery parsedQuery = parser.parse(q);
-
-        HybridSearchEngine searchEngine(indexer_, faissIndex_, generator_, dbManager_);
-        searchEngine.setDbEnabled(dbManager_.isConnected());
-
-        std::vector<SearchResult> results = searchEngine.search(parsedQuery, 5);
-
-        // Save to postgres search history logs if active
-        if (dbManager_.isConnected())
-        {
-            dbManager_.saveSearchHistory(q, static_cast<int>(results.size()));
-        }
-
-        std::vector<crow::json::wvalue> resultsJson;
-        resultsJson.reserve(results.size());
-        for (const auto& res : results)
-        {
-            crow::json::wvalue resVal;
-            resVal["documentId"] = res.documentId;
-            resVal["title"] = res.title;
-            resVal["filePath"] = res.filePath;
-            resVal["fileType"] = res.fileType;
-            resVal["similarity"] = res.similarity;
-            resVal["snippet"] = res.snippet;
-            resultsJson.push_back(std::move(resVal));
-        }
-
-        return crow::response(200, crow::json::wvalue(resultsJson));
-    });
-
-    // 4. GET /documents
-    CROW_ROUTE(wrapper->app, "/documents")
-    ([this]() {
-        std::vector<Document> docs;
-        if (dbManager_.isConnected())
-        {
-            docs = dbManager_.getAllDocuments();
-        }
-        else
-        {
-            docs = indexer_.getAllDocuments();
-        }
-
-        std::vector<crow::json::wvalue> docsJson;
-        docsJson.reserve(docs.size());
-        for (const auto& doc : docs)
-        {
-            crow::json::wvalue docVal;
-            docVal["id"] = doc.id;
-            docVal["title"] = doc.title;
-            docVal["filePath"] = doc.filePath;
-            docVal["fileType"] = doc.fileType;
-            docVal["author"] = doc.author;
-            docVal["category"] = doc.category;
-            docVal["tags"] = doc.tags;
-            docVal["fileSize"] = doc.fileSize;
-            docVal["createdAt"] = doc.createdAt;
-            docsJson.push_back(std::move(docVal));
-        }
-
-        return crow::response(200, crow::json::wvalue(docsJson));
-    });
-
-    // 4b. POST /documents (Dynamic Document Ingestion)
-    CROW_ROUTE(wrapper->app, "/documents").methods(crow::HTTPMethod::POST)
-    ([this](const crow::request& req) {
-        crow::multipart::message msg(req);
-
-        std::cout << "Multipart parts received: " << msg.parts.size() << std::endl;
-        for (const auto& part : msg.parts)
-        {
-            std::cout << "--- PART HEADERS ---" << std::endl;
-            for (const auto& h : part.headers)
+            json arr = json::array();
+            for (const auto& h : res.hits)
             {
-                std::cout << h.first << " => " << h.second.value << std::endl;
-                for (const auto& p : h.second.params)
-                {
-                    std::cout << "  Param: " << p.first << " => " << p.second << std::endl;
-                }
+                arr.push_back({{"documentId", h.document.id},
+                               {"title", h.document.title},
+                               {"filePath", h.document.filePath},
+                               {"fileType", h.document.fileType},
+                               {"author", h.document.author},
+                               {"category", h.document.category},
+                               {"tags", h.document.tags},
+                               {"similarity", h.similarity},
+                               {"score", h.score},
+                               {"chunkIndex", h.chunkIndex},
+                               {"snippet", h.snippet}});
             }
-        }
-
-        std::string author = "Unknown";
-        std::string category = "General";
-        std::string tags = "";
-
-        // First find standard metadata text fields if present
-        for (const auto& part : msg.parts)
-        {
-            auto cdHeader = part.get_header_object("Content-Disposition");
-            if (!cdHeader.value.empty())
-            {
-                auto nameIt = cdHeader.params.find("name");
-                if (nameIt != cdHeader.params.end())
-                {
-                    std::string fieldName = nameIt->second;
-                    if (fieldName == "author") author = part.body;
-                    else if (fieldName == "category") category = part.body;
-                    else if (fieldName == "tags") tags = part.body;
-                }
-            }
-        }
-
-        std::vector<crow::json::wvalue> uploadedList;
-        std::vector<crow::json::wvalue> skippedList;
-        std::vector<crow::json::wvalue> failedList;
-
-        // Process files
-        for (const auto& part : msg.parts)
-        {
-            auto cdHeader = part.get_header_object("Content-Disposition");
-            if (cdHeader.value.empty()) continue;
-
-            auto fnIt = cdHeader.params.find("filename");
-            if (fnIt == cdHeader.params.end()) continue; // Not a file part
-
-            std::string filename = fnIt->second;
-            if (filename.empty()) continue;
-
-            // Supported extension verification
-            std::string extension = "";
-            size_t dotPos = filename.find_last_of('.');
-            if (dotPos != std::string::npos)
-            {
-                extension = filename.substr(dotPos);
-            }
-
-            // Convert to lowercase
-            std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
-                return std::tolower(c);
-            });
-
-            static const ParserRegistry uploadRegistry = ParserRegistry::withDefaults();
-            if (!uploadRegistry.find(extension))
-            {
-                crow::json::wvalue failedDoc;
-                failedDoc["filename"] = filename;
-                failedDoc["status"] = "Unsupported file type.";
-                failedList.push_back(std::move(failedDoc));
-                continue;
-            }
-
-            // Write temporary/destination file to document ingestion folder
-            std::string destPath = "../data/documents/" + filename;
-            std::ofstream outFile(destPath, std::ios::binary);
-            if (!outFile)
-            {
-                crow::json::wvalue failedDoc;
-                failedDoc["filename"] = filename;
-                failedDoc["status"] = "Failed to write file to disk.";
-                failedList.push_back(std::move(failedDoc));
-                continue;
-            }
-            outFile << part.body;
-            outFile.close();
-
-            // Calculate content checksum to prevent duplicate indexing
-            unsigned long hash = 5381;
-            for (char c : part.body)
-            {
-                hash = ((hash << 5) + hash) + c;
-            }
-            std::stringstream ss;
-            ss << std::hex << hash;
-            std::string checksum = ss.str();
-
-            if (dbManager_.isConnected() && dbManager_.documentExistsByChecksum(checksum))
-            {
-                crow::json::wvalue skippedDoc;
-                skippedDoc["filename"] = filename;
-                skippedDoc["status"] = "duplicate (checksum match)";
-                skippedList.push_back(std::move(skippedDoc));
-                // Remove temporary file
-                std::filesystem::remove(destPath);
-                continue;
-            }
-
-            // Parse document content
-            DocumentParser parser(uploadRegistry);
-            Document doc;
             try
             {
-                doc = parser.parse(destPath);
+                app.db().saveSearch(param(req, "q").value_or(""), static_cast<int>(res.hits.size()), ms);
             }
             catch (const std::exception& e)
             {
-                crow::json::wvalue failedDoc;
-                failedDoc["filename"] = filename;
-                failedDoc["status"] = std::string("Failed to parse document: ") + e.what();
-                failedList.push_back(std::move(failedDoc));
-                std::filesystem::remove(destPath);
-                continue;
+                LOG_WARN("api", "could not record search history: " << e.what());
             }
-
-            // Generate unique document ID
-            int newDocId = indexer_.documentCount() + 1;
-            doc.id = newDocId;
-            doc.author = author;
-            doc.category = category;
-            doc.tags = tags;
-            doc.checksum = checksum;
-
-            // Generate Embedding Vector
-            std::vector<float> embedding = generator_.embed(doc.content);
-
-            // Add Vector to FAISS in memory
-            faissIndex_.addDocumentEmbedding(newDocId, embedding);
-
-            // Persist updated FAISS index to file
-            if (!faissPath_.empty())
-            {
-                faissIndex_.saveIndex(faissPath_);
-            }
-
-            // Store in Postgres and DocumentIndexer memory
-            indexer_.addDocument(doc);
-            if (dbManager_.isConnected())
-            {
-                dbManager_.insertDocument(doc);
-            }
-
-            crow::json::wvalue uploadedDoc;
-            uploadedDoc["filename"] = filename;
-            uploadedDoc["documentId"] = newDocId;
-            uploadedDoc["status"] = "indexed";
-            uploadedList.push_back(std::move(uploadedDoc));
-        }
-
-        crow::json::wvalue response;
-        response["status"] = "success";
-        response["uploaded"] = std::move(uploadedList);
-        response["skipped"] = std::move(skippedList);
-        response["failed"] = std::move(failedList);
-
-        return crow::response(200, response);
+            auto r = jsonResponse(200, arr);
+            r.set_header("X-Total-Count", std::to_string(res.total));
+            r.set_header("X-Search-Strategy", res.strategy);
+            return r;
+        });
     });
 
-    // 5. GET /documents/<id>
-    CROW_ROUTE(wrapper->app, "/documents/<int>")
-    ([this](int id) {
-        std::optional<Document> docOpt;
-        if (dbManager_.isConnected())
-        {
-            docOpt = dbManager_.getDocument(id);
-        }
-        else
-        {
-            const Document* docPtr = indexer_.getDocumentById(id);
-            if (docPtr)
-            {
-                docOpt = *docPtr;
-            }
-        }
+    CROW_ROUTE(crow, "/documents")
+        .methods(crow::HTTPMethod::GET)([this](const crow::request& req) {
+            return guarded("/documents", [&] {
+                MetadataFilter f;
+                if (auto v = param(req, "author")) f.author = *v;
+                if (auto v = param(req, "category")) f.category = *v;
+                if (auto v = param(req, "tag")) f.tag = *v;
+                if (auto v = param(req, "type")) f.fileType = *v;
+                long long total = 0;
+                const auto docs = app.db().listDocuments(f, intParam(req, "limit", 100, 1, 1000),
+                                                         intParam(req, "offset", 0, 0, 10000000), &total);
+                json arr = json::array();
+                for (const auto& d : docs) arr.push_back(documentJson(d));
+                auto r = jsonResponse(200, arr);
+                r.set_header("X-Total-Count", std::to_string(total));
+                return r;
+            });
+        });
 
-        if (!docOpt.has_value())
-        {
-            crow::json::wvalue errResponse;
-            errResponse["error"] = "Document with ID " + std::to_string(id) + " not found";
-            return crow::response(404, errResponse);
-        }
+    CROW_ROUTE(crow, "/documents")
+        .methods(crow::HTTPMethod::POST)([this](const crow::request& req) {
+            return guarded("POST /documents", [&] { return upload(req); });
+        });
 
-        const auto& doc = docOpt.value();
-        crow::json::wvalue docVal;
-        docVal["id"] = doc.id;
-        docVal["title"] = doc.title;
-        docVal["filePath"] = doc.filePath;
-        docVal["fileType"] = doc.fileType;
-        docVal["author"] = doc.author;
-        docVal["category"] = doc.category;
-        docVal["tags"] = doc.tags;
-        docVal["fileSize"] = doc.fileSize;
-        docVal["createdAt"] = doc.createdAt;
+    CROW_ROUTE(crow, "/documents/<int>")
+        .methods(crow::HTTPMethod::GET)([this](long long id) {
+            return guarded("/documents/<id>", [&] {
+                auto d = app.db().getDocument(id);
+                if (!d)
+                    throw ApiError(404, "not_found", "Document with ID " + std::to_string(id) + " not found");
+                return jsonResponse(200, documentJson(*d));
+            });
+        });
 
-        return crow::response(200, docVal);
+    CROW_ROUTE(crow, "/documents/<int>")
+        .methods(crow::HTTPMethod::DELETE)([this](long long id) {
+            return guarded("DELETE /documents/<id>", [&] {
+                auto deleted = app.indexer().deleteDocument(id);
+                if (!deleted)
+                    throw ApiError(404, "not_found", "Document with ID " + std::to_string(id) + " not found");
+                return jsonResponse(200, json{{"deleted", id},
+                                              {"filePath", deleted->path},
+                                              {"chunksRemoved", deleted->chunkIds.size()},
+                                              {"note", "the file stays on disk but is excluded from future scans"}});
+            });
+        });
+
+    CROW_ROUTE(crow, "/history")
+    ([this](const crow::request& req) {
+        return guarded("/history", [&] {
+            long long total = 0;
+            const auto entries =
+                app.db().history(intParam(req, "limit", 100, 1, 1000), intParam(req, "offset", 0, 0, 10000000), &total);
+            json arr = json::array();
+            for (const auto& e : entries)
+                arr.push_back({{"query", e.query},
+                               {"searchedAt", displayTime(e.searchedAt)},
+                               {"resultCount", e.resultCount},
+                               {"latencyMs", e.latencyMs}});
+            auto r = jsonResponse(200, arr);
+            r.set_header("X-Total-Count", std::to_string(total));
+            return r;
+        });
     });
 
-    // 6. GET /history
-    CROW_ROUTE(wrapper->app, "/history")
-    ([this]() {
-        if (!dbManager_.isConnected())
-        {
-            crow::json::wvalue errResponse;
-            errResponse["error"] = "PostgreSQL is currently unavailable";
-            return crow::response(503, errResponse);
-        }
-
-        auto history = dbManager_.getSearchHistory();
-        std::vector<crow::json::wvalue> historyJson;
-        historyJson.reserve(history.size());
-        for (const auto& entry : history)
-        {
-            crow::json::wvalue entryVal;
-            entryVal["query"] = entry.query;
-            entryVal["searchedAt"] = entry.searchedAt;
-            entryVal["resultCount"] = entry.resultCount;
-            historyJson.push_back(std::move(entryVal));
-        }
-
-        return crow::response(200, crow::json::wvalue(historyJson));
+    CROW_ROUTE(crow, "/stats")
+    ([this] {
+        return guarded("/stats", [&] {
+            const auto [queries, avg] = app.db().searchStats();
+            const auto st = app.indexer().status();
+            json body{{"totalDocuments", app.db().documentCount()},
+                      {"totalChunks", app.db().chunkCount()},
+                      {"totalQueries", queries},
+                      {"averageResultCount", avg},
+                      {"vectorIndex", app.index().describe()},
+                      {"vectors", app.index().size()},
+                      {"indexRuns", st.runs}};
+            if (st.last) body["lastIndexRun"] = runReportJson(*st.last);
+            return jsonResponse(200, body);
+        });
     });
 
-    // 7. GET /stats
-    CROW_ROUTE(wrapper->app, "/stats")
-    ([this]() {
-        crow::json::wvalue response;
-        response["totalDocuments"] = indexer_.documentCount();
+    CROW_ROUTE(crow, "/reindex")
+        .methods(crow::HTTPMethod::POST)([this](const crow::request& req) {
+            return guarded("POST /reindex", [&] {
+                const bool full = boolParam(req, "full");
+                const bool fresh = app.indexer().requestRescan(full, "manual");
+                return jsonResponse(202, json{{"queued", true},
+                                              {"mergedWithPending", !fresh},
+                                              {"full", full},
+                                              {"status", "/reindex"}});
+            });
+        });
 
-        if (dbManager_.isConnected())
-        {
-            auto stats = dbManager_.getSearchStats();
-            response["totalQueries"] = stats.first;
-            response["averageResultCount"] = stats.second;
-        }
-        else
-        {
-            response["totalQueries"] = 0;
-            response["averageResultCount"] = 0.0;
-            response["databaseStatus"] = "PostgreSQL is currently unavailable";
-        }
+    CROW_ROUTE(crow, "/reindex")
+        .methods(crow::HTTPMethod::GET)([this] {
+            return guarded("GET /reindex", [&] {
+                const auto st = app.indexer().status();
+                json body{{"running", st.running}, {"queued", st.queued}, {"runs", st.runs}};
+                if (st.running) body["currentTrigger"] = st.currentTrigger;
+                if (st.last) body["last"] = runReportJson(*st.last);
+                return jsonResponse(200, body);
+            });
+        });
 
-        return crow::response(200, response);
+    CROW_CATCHALL_ROUTE(crow)
+    ([](const crow::request& req, crow::response& res) {
+        res = errorResponse(404, "not_found", "no route for " + req.url);
+        res.end();
     });
-
-    std::cout << "Listening on:\n\nhttp://localhost:" << port << "\n" << std::endl;
-    std::cout << "Registered Routes:\n" << std::endl;
-    std::cout << "GET /" << std::endl;
-    std::cout << "GET /health" << std::endl;
-    std::cout << "GET /search" << std::endl;
-    std::cout << "GET /documents" << std::endl;
-    std::cout << "POST /documents" << std::endl;
-    std::cout << "GET /documents/<id>" << std::endl;
-    std::cout << "GET /history" << std::endl;
-    std::cout << "GET /stats\n" << std::endl;
-
-    // Start Crow event loop
-    wrapper->app.port(port).multithreaded().run();
 }
 
-void ApiServer::stop()
+crow::response ApiServer::Impl::upload(const crow::request& req)
 {
-    if (crowAppPtr_)
+    const std::string contentType = req.get_header_value("Content-Type");
+    if (!text::startsWithIgnoreCase(contentType, "multipart/form-data"))
+        throw ApiError(415, "unsupported_media_type", "expected multipart/form-data");
+    crow::multipart::message msg(req);
+
+    std::optional<std::string> author, category, tags;
+    for (const auto& part : msg.parts)
     {
-        auto* wrapper = static_cast<CrowAppWrapper*>(crowAppPtr_);
-        wrapper->app.stop();
-        delete wrapper;
-        crowAppPtr_ = nullptr;
+        const auto cd = part.get_header_object("Content-Disposition");
+        if (cd.params.count("filename")) continue;
+        const auto name = cd.params.find("name");
+        if (name == cd.params.end()) continue;
+        const std::string value = text::trim(part.body);
+        if (value.empty()) continue;
+        if (value.size() > 500) throw ApiError(400, "invalid_parameter", name->second + " is too long");
+        if (name->second == "author") author = value;
+        else if (name->second == "category") category = value;
+        else if (name->second == "tags") tags = value;
     }
+
+    const fs::path dir = fs::path(app.documentsRoot()) / "uploads";
+    fs::create_directories(dir);
+    json uploaded = json::array(), skipped = json::array(), failed = json::array();
+    int files = 0;
+
+    for (const auto& part : msg.parts)
+    {
+        const auto cd = part.get_header_object("Content-Disposition");
+        const auto fn = cd.params.find("filename");
+        if (fn == cd.params.end() || fn->second.empty()) continue;
+        ++files;
+        std::string name;
+        try
+        {
+            name = safeFileName(fn->second, app.registry());
+        }
+        catch (const ApiError& e)
+        {
+            failed.push_back({{"filename", fn->second}, {"status", e.what()}});
+            continue;
+        }
+
+        // Never overwrite a different file: pick "name-1.ext", "name-2.ext", ...
+        const std::string hash = sha256::hex(part.body);
+        fs::path dest = dir / name;
+        for (int i = 1; fs::exists(dest); ++i)
+        {
+            std::ifstream existing(dest, std::ios::binary);
+            const std::string bytes((std::istreambuf_iterator<char>(existing)), std::istreambuf_iterator<char>());
+            if (sha256::hex(bytes) == hash) break; // same upload again: reuse
+            dest = dir / (fs::path(name).stem().string() + "-" + std::to_string(i) + fs::path(name).extension().string());
+        }
+        const bool existed = fs::exists(dest);
+        if (!existed)
+        {
+            const fs::path tmp = dest.string() + ".part";
+            {
+                std::ofstream out(tmp, std::ios::binary);
+                out.write(part.body.data(), static_cast<std::streamsize>(part.body.size()));
+                if (!out) throw std::runtime_error("failed to write " + tmp.string());
+            }
+            fs::rename(tmp, dest);
+        }
+        // Form metadata goes into a sidecar so later rescans keep it.
+        if (author || category || tags)
+        {
+            json meta;
+            if (author) meta["author"] = *author;
+            if (category) meta["category"] = *category;
+            if (tags)
+            {
+                json list = json::array();
+                for (auto& t : text::split(*tags, ','))
+                    if (!text::trim(t).empty()) list.push_back(text::trim(t));
+                meta["tags"] = list;
+            }
+            std::ofstream(sidecarPathFor(dest.string())) << meta.dump(2);
+        }
+
+        const IndexRunReport rep = app.indexer().indexFiles({dest.string()}, "upload");
+        const PipelineStats& s = rep.stats;
+        auto removeUpload = [&] {
+            if (existed) return;
+            std::error_code ec;
+            fs::remove(dest, ec);
+            fs::remove(sidecarPathFor(dest.string()), ec);
+        };
+        if (!rep.error.empty())
+        {
+            removeUpload();
+            failed.push_back({{"filename", name}, {"status", "indexing failed: " + rep.error}});
+        }
+        else if (s.failed > 0)
+        {
+            removeUpload();
+            const std::string reason = s.failures.empty() ? "parse failed" : s.failures.front().second;
+            failed.push_back({{"filename", name}, {"status", "Failed to parse document: " + reason}});
+        }
+        else if (s.duplicates > 0)
+        {
+            removeUpload();
+            skipped.push_back({{"filename", name}, {"status", "duplicate (SHA-256 match)"}});
+        }
+        else
+        {
+            const auto id = app.db().documentIdForPath(normalizePath(dest.string()));
+            const char* status = s.inserted ? "indexed" : (s.updated ? "updated" : "unchanged");
+            uploaded.push_back({{"filename", name}, {"documentId", id.value_or(0)}, {"status", status},
+                                {"chunks", s.chunksAdded}});
+        }
+    }
+    if (files == 0) throw ApiError(400, "no_files", "no file parts in the upload");
+
+    return jsonResponse(200, json{{"status", failed.empty() ? "success" : (uploaded.empty() ? "failed" : "partial")},
+                                  {"uploaded", uploaded},
+                                  {"skipped", skipped},
+                                  {"failed", failed}});
 }

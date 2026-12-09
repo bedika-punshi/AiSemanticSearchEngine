@@ -41,16 +41,22 @@ Level parseLevel(const std::string& s)
     return Level::Info;
 }
 
-void write(Level level, const std::string& component, const std::string& message)
+std::string utcTimestamp()
 {
     const auto now = std::chrono::system_clock::now();
     const std::time_t t = std::chrono::system_clock::to_time_t(now);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
     std::tm tm{};
     gmtime_r(&t, &tm);
+    std::ostringstream os;
+    os << std::put_time(&tm, "%Y-%m-%dT%H:%M:%S") << '.' << std::setw(3) << std::setfill('0') << ms << 'Z';
+    return os.str();
+}
+
+void write(Level level, const std::string& component, const std::string& message)
+{
     std::ostringstream line;
-    line << std::put_time(&tm, "%Y-%m-%dT%H:%M:%S") << '.' << std::setw(3) << std::setfill('0') << ms << "Z "
-         << name(level) << " [" << component << "] " << message << '\n';
+    line << utcTimestamp() << ' ' << name(level) << " [" << component << "] " << message << '\n';
     std::lock_guard<std::mutex> lock(gMutex);
     std::cerr << line.str();
 }

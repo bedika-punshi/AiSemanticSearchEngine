@@ -2,8 +2,10 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 
+#include "indexing/Scanner.h"
 #include "parser/DocumentParser.h"
 #include "parser/ParserRegistry.h"
 #include "parser/Parsers.h"
@@ -267,28 +269,35 @@ TEST(DocumentParser, UnsupportedAndOversizedFilesThrowWithReason)
     EXPECT_THROW(parser.parse(kDir + "does_not_exist.txt"), ParseError);
 }
 
-TEST(DocumentParser, DirectorySkipsBadFilesWithoutThrowing)
+TEST(DocumentParser, ScanAndParseSkipsBadFilesWithReasons)
 {
     const ParserRegistry registry = ParserRegistry::withDefaults();
     DocumentParser parser(registry);
-    std::vector<Document> docs;
-    ASSERT_NO_THROW(docs = parser.parseDirectory(kDir));
-    std::set<std::string> names;
-    for (const auto& d : docs) names.insert(std::filesystem::path(d.filePath).filename().string());
-    EXPECT_TRUE(names.count("sample.md"));
-    EXPECT_TRUE(names.count("sample.docx"));
-    EXPECT_TRUE(names.count("sample.csv"));
-    EXPECT_FALSE(names.count("binary.txt"));
-    EXPECT_FALSE(names.count("corrupt.docx"));
-    EXPECT_FALSE(names.count("empty.txt"));
-    EXPECT_FALSE(names.count("unknown.xyz"));
-    for (const auto& d : docs)
+    const ScanResult scan = scanDirectory(kDir, registry);
+    EXPECT_GE(scan.unsupported, 1); // unknown.xyz is never handed to a parser
+    std::map<std::string, ParsedContent> ok;
+    std::map<std::string, std::string> skipped;
+    for (const auto& f : scan.files)
     {
-        if (std::filesystem::path(d.filePath).filename() == "sample.docx")
+        const std::string name = std::filesystem::path(f.path).filename().string();
+        try
         {
-            EXPECT_EQ(d.title, "Q3 Report");
-            EXPECT_EQ(d.author, "Ada Lovelace");
-            EXPECT_EQ(d.fileType, "docx");
+            ok[name] = parser.parse(f.path);
+        }
+        catch (const ParseError& e)
+        {
+            skipped[name] = e.what();
         }
     }
+    EXPECT_TRUE(ok.count("sample.md"));
+    EXPECT_TRUE(ok.count("sample.docx"));
+    EXPECT_TRUE(ok.count("sample.csv"));
+    EXPECT_TRUE(skipped.count("binary.txt"));
+    EXPECT_TRUE(skipped.count("corrupt.docx"));
+    EXPECT_TRUE(skipped.count("empty.txt"));
+    EXPECT_FALSE(ok.count("unknown.xyz") || skipped.count("unknown.xyz"));
+    for (const auto& [name, reason] : skipped) EXPECT_FALSE(reason.empty()) << name;
+    ASSERT_TRUE(ok.count("sample.docx"));
+    EXPECT_EQ(ok["sample.docx"].title, "Q3 Report");
+    EXPECT_EQ(ok["sample.docx"].author, "Ada Lovelace");
 }

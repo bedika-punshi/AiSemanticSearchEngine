@@ -238,6 +238,28 @@ void Database::unexcludePath(const std::string& path)
     c->exec("DELETE FROM excluded_paths WHERE file_path = $1", {pg::Param::text(path)});
 }
 
+std::optional<long long> Database::documentIdForPath(const std::string& path)
+{
+    auto c = pool_.acquire();
+    auto r = c->exec("SELECT id FROM documents WHERE file_path = $1", {pg::Param::text(path)});
+    if (r.rows() == 0) return std::nullopt;
+    return r.i64(0, 0);
+}
+
+bool Database::ping()
+{
+    try
+    {
+        auto c = pool_.acquire();
+        c->exec("SELECT 1");
+        return true;
+    }
+    catch (const std::exception&)
+    {
+        return false;
+    }
+}
+
 std::optional<std::string> Database::pathWithHash(const std::string& hash, const std::string& excludingPath)
 {
     auto c = pool_.acquire();
@@ -603,7 +625,7 @@ void Database::saveSearch(const std::string& query, int resultCount, double late
 std::vector<HistoryEntry> Database::history(int limit, int offset, long long* total)
 {
     auto c = pool_.acquire();
-    auto r = c->exec("SELECT query, to_char(searched_at, 'YYYY-MM-DD HH24:MI:SS'), result_count, "
+    auto r = c->exec("SELECT query, to_char(searched_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), result_count, "
                      "COALESCE(latency_ms, -1) FROM search_history ORDER BY searched_at DESC, id DESC "
                      "LIMIT $1 OFFSET $2",
                      {pg::Param::int64(limit), pg::Param::int64(offset)});

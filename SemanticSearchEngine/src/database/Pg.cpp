@@ -4,6 +4,8 @@
 
 #include <cstdlib>
 
+#include "util/Log.h"
+
 namespace pg
 {
 namespace
@@ -239,6 +241,16 @@ std::unique_ptr<Connection> Pool::connect()
         throw Error("cannot connect to PostgreSQL at " + spec_.host + ":" + spec_.port + "/" + spec_.dbname + ": " +
                     msg);
     }
+    // Server NOTICEs ("relation ... already exists, skipping") go to the debug log
+    // instead of libpq's default of printing to stderr.
+    PQsetNoticeProcessor(
+        c,
+        [](void*, const char* message) {
+            std::string m(message);
+            while (!m.empty() && m.back() == '\n') m.pop_back();
+            LOG_DEBUG("db", m);
+        },
+        nullptr);
     return std::make_unique<Connection>(c);
 }
 
