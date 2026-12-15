@@ -32,8 +32,8 @@ script's output file; see [BENCHMARKS.md](SemanticSearchEngine/BENCHMARKS.md).
 | Component | Code |
 |---|---|
 | Parsers + registry | `src/parser/` (`ParserRegistry`, `TextParsers.cpp`, `DocumentParser.cpp`) |
-| Tokenizer (BERT WordPiece, uncased) | `src/embedding/WordPieceTokenizer.cpp` |
-| Embedding (ONNX Runtime, batched) | `src/embedding/OnnxEmbedder.cpp` |
+| Tokenizer (BERT WordPiece, uncased) | `src/utils/Tokenizer.cpp` |
+| Embedding (ONNX Runtime, batched) | `src/embedding/EmbeddingGenerator.cpp` |
 | Chunking | `src/chunking/Chunker.cpp` |
 | Indexing pipeline | `src/indexing/IndexingPipeline.cpp`, `include/util/BoundedQueue.h` |
 | Incremental indexing, rescans | `src/indexing/Scanner.cpp`, `src/indexing/IndexManager.cpp` |
@@ -51,7 +51,7 @@ script's output file; see [BENCHMARKS.md](SemanticSearchEngine/BENCHMARKS.md).
 ### Docker (everything, including a sample corpus)
 
 ```bash
-cp .env.example .env          # set DB_PASSWORD
+cp .env.example .env          # then open .env and replace the DB_PASSWORD placeholder
 docker compose up --build
 ```
 
@@ -77,7 +77,8 @@ cd SemanticSearchEngine
 scripts/download_model.sh models          # all-MiniLM-L6-v2 ONNX + vocab (pinned, checksummed)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-cp ../.env.example ../.env                # set DB_PASSWORD; the database must exist
+cp ../.env.example ../.env                # then open ../.env and replace the DB_PASSWORD placeholder
+createdb semantic_search                  # the database must exist (name = DB_NAME)
 ./build/search_engine migrate
 ./build/search_engine serve data/documents
 ```
@@ -110,6 +111,9 @@ with the unit tests.
 
 ## Configuration
 
+Copy `.env.example` to `.env` in the repository root and fill in your own database password. `.env` is
+ignored by git; never commit it.
+
 All settings are environment variables. A `.env` file is also read: `$ENV_FILE`, `./.env`, `../.env`
 or `../../.env`, and real environment variables win over it. `.env.example` lists every variable with
 its default. The ones you are most likely to change:
@@ -134,9 +138,9 @@ its default. The ones you are most likely to change:
 |---|---|---|
 | Plain text | `.txt .text .log .json` | UTF-8 validated; invalid bytes are replaced |
 | Markdown | `.md .markdown` | Markup stripped; front-matter `title` or the first level-1 heading becomes the title |
-| CSV/TSV | `.csv .tsv` | Rows joined as text |
+| CSV/TSV | `.csv .tsv` | Delimiter detected, quoted fields handled, rows turned into text |
 | HTML/XML | `.html .htm .xhtml .xml` | Tag stripper; `<script>`, `<style>` and similar dropped; `<title>` becomes the title |
-| Source code | `.c .cc .cpp .cxx .h .hh .hpp .hxx .cs .go .java .js .jsx .mjs .ts .tsx .py .rb .rs .sh` | As text |
+| Source code | `.c .cc .cpp .cxx .h .hh .hpp .hxx .cs .go .java .js .jsx .mjs .ts .tsx .py .rb .rs .sh` | Plain text with a file name and language label. No syntax analysis. |
 | Word | `.docx` | libzip + pugixml (`word/document.xml`, core properties) |
 | PDF | `.pdf` | PDFium (prebuilt, pinned). Only built when PDFium is available for the platform. |
 
@@ -217,43 +221,48 @@ appropriate.
 
 ## What I measured
 
-All figures come from [BENCHMARKS.md](SemanticSearchEngine/BENCHMARKS.md), which is generated from the
-JSON written by the benchmark scripts. Setup: Apple M1 Pro (8 cores), 16 GB RAM, with PostgreSQL, the
-server and the load client on the same laptop. Corpus: ArguAna (BEIR), 8,565 unique documents
-(13,424 chunks), 1,401 labelled queries. All are single runs.
+The numbers below are copied from [BENCHMARKS.md](SemanticSearchEngine/BENCHMARKS.md), which is generated
+from the JSON files in `eval/results/`. All are **single runs** on an Apple M1 Pro (8 logical CPUs, 16 GiB
+RAM), with PostgreSQL, the server and the load client on the same machine. The search and retrieval runs use
+ArguAna (BEIR): 8565 documents indexed as 13424 chunks.
 
-- **Search latency, one client, nothing cached:** 500 distinct hybrid queries, each embedded fresh.
-  Mean 19.2 ms, p50 18.6 ms, p95 33.4 ms, p99 44.8 ms; 100 % success.
-- **Under load (16 concurrent clients, 2,000 requests, result cache bypassed):**
+- **Search latency** (`POST /search`, limit 10, short queries, 500 distinct queries, 100.00% success):
 
-  | mode | req/s | p50 | p95 | p99 | success |
-  |---|---|---|---|---|---|
-  | hybrid | 358 | 42.4 ms | 72.6 ms | 89.0 ms | 100 % |
-  | semantic | 2,706 | 5.6 ms | 8.7 ms | 9.9 ms | 100 % |
-  | keyword | 470 | 32.5 ms | 55.5 ms | 67.3 ms | 100 % |
-  | hybrid, result cache warm | 4,916 | 2.9 ms | 6.0 ms | 7.7 ms | 100 % |
+  | mode | result cache | concurrency | requests | req/s | mean ms | p50 ms | p95 ms | p99 ms |
+  |---|---|---|---|---|---|---|---|---|
+  | hybrid | cold | 1 | 500 | 52.1 | 19.18 | 18.58 | 33.37 | 44.82 |
+  | hybrid | cold | 16 | 2000 | 358.1 | 44.49 | 42.45 | 72.63 | 88.99 |
+  | semantic | cold | 16 | 2000 | 2705.9 | 5.88 | 5.55 | 8.68 | 9.90 |
+  | keyword | cold | 16 | 2000 | 470.4 | 33.80 | 32.48 | 55.48 | 67.31 |
+  | hybrid | warm | 16 | 2000 | 4915.8 | 3.20 | 2.94 | 6.02 | 7.68 |
 
-  Hybrid latency is dominated by the PostgreSQL full-text query, not by the vector search.
-- **Retrieval quality (nDCG@10):**
-  - Full-argument queries: semantic 0.504, hybrid 0.467, keyword 0.359.
-  - Short headline queries: hybrid 0.361, semantic 0.346, keyword 0.298.
-  - Hybrid wins only on short queries.
-- **Indexing throughput:** 2,000 files go from 14.1 docs/s with 1 worker to 52.4 docs/s with 4 workers
-  (3.72×) and 77.7 docs/s with 8 workers (5.52×; this CPU has 6 performance cores).
-- **ANN vs exact:** HNSW (M=32, efSearch=64) reaches recall@10 = 0.993 against Flat. IVF (nlist=64,
-  nprobe=32) reaches 0.991. At 13k vectors, exact Flat search takes 0.27 ms per query.
-- **Embedding:**
-  - Queries embedded at real length: p50 3.3 ms, vs 71.4 ms when padded to 256 tokens.
-  - The INT8 model is 23.0 MB vs 90.4 MB and embeds 2.4× more documents per second.
-  - INT8 leaves retrieval quality essentially unchanged (semantic nDCG@10 0.5035 vs 0.5039).
-- **Correctness checks (unit tests):**
+  *Cold* bypasses the result cache, but repeated queries can still use the query-embedding cache. In the
+  500-request run every query is different, so each one is embedded.
+- **Retrieval quality (nDCG@10, 1401 labelled queries):**
+
+  | query | keyword | semantic | hybrid |
+  |---|---|---|---|
+  | full argument | 0.3586 | 0.5039 | 0.4669 |
+  | headline only (short) | 0.2980 | 0.3458 | 0.3612 |
+
+- **Indexing throughput (2000 files):** 14.1 docs/s with 1 worker, 28.0 with 2 (1.99×), 52.4 with 4 (3.72×)
+  and 77.7 with 8 (5.52×).
+- **Approximate vs exact vector search:** recall@10 is 0.9934 for HNSW (M=32, efConstruction=200,
+  efSearch=64) and 0.9909 for IVF (nlist=64, nprobe=32). Exact Flat search takes 0.267 ms on average.
+- **Embedding model (1 thread):**
+
+  | model | size MB | docs/s (batch 16) | query p50 ms | query p95 ms |
+  |---|---|---|---|---|
+  | FP32 | 90.4 | 19.7 | 3.31 | 7.16 |
+  | INT8 | 23.0 | 46.8 | 1.28 | 2.69 |
+
+- **Correctness checks (unit tests, not benchmarks):**
   - The tokenizer matches the Hugging Face tokenizer on all 326 golden strings.
   - C++ embeddings match a Python reference (onnxruntime + HF tokenizers + mean pooling) on 6 texts with cosine > 0.9999.
 
 ## Known limitations
 
-- **Keyword ranking is not BM25.** It uses PostgreSQL `ts_rank`. `ts_rank_cd` was tried and was ~25× slower
-  on paragraph-length queries.
+- **Keyword ranking is not BM25.** It uses PostgreSQL `ts_rank`, which has no IDF term.
 - **Hybrid is not always better.** On ArguAna with full-paragraph queries, hybrid scores below semantic-only.
   It is better only with short queries. See BENCHMARKS.md. The default mode is hybrid; `mode=semantic`
   is available.
@@ -269,14 +278,15 @@ server and the load client on the same laptop. Corpus: ArguAna (BEIR), 8,565 uni
 - **PDF support needs PDFium.** It is a pinned prebuilt download (the macOS arm64 library is 7.6 MB). On platforms without a pinned
   build, PDF files are reported as unsupported.
 - **The inotify watcher needs Linux.** On macOS, `WATCH_MODE=auto` polls and `WATCH_MODE=inotify`
-  is rejected at start-up. The inotify unit test runs only on Linux; it passes there (Ubuntu 24.04
-  container), and is skipped on macOS.
+  is rejected at start-up. The inotify unit test runs only on Linux and is skipped on macOS.
 - **The frontend is a thin client.** It uses search (with mode and autocomplete), upload, the document
   list, history and the dashboard. Delete and reindex are only available through the API.
-- **Git history still contains an old database password and committed binaries.** They are removed from
-  the current tree, but rewriting history was not done. Rotate that password.
-- **The CI workflow is untested on GitHub.** It is written and every step was run locally, but it has
-  not run on GitHub yet.
+- **Git history contains an old local database password and committed binaries.** They are not in the current
+  files, but history was not rewritten. Do not reuse that password.
+- **CI has not run on GitHub yet.** The workflow in `.github/workflows/ci.yml` is written, but there is no
+  result to report.
+- **Not implemented:** BM25 ranking, spell correction, summarization, syntax-aware code parsing, OCR for
+  scanned PDFs, Excel/PowerPoint files, authentication, rate limiting, GPU inference and reranking.
 
 ## Data and licences
 
